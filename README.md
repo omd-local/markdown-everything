@@ -1,6 +1,6 @@
 <div align="center">
 
-<sub>OMD.EXE // BETA CANDIDATE 0.3.0b6</sub>
+<sub>OMD.EXE // PUBLIC BETA 0.3.0b5</sub>
 
 # OMD.EXE
 
@@ -20,8 +20,8 @@ URLs into traceable Markdown that stays in folders you control.
 
 </div>
 
-**The 0.3.0b6 candidate retains the public b5 core backend for OMD Home, the command line, and
-MCP, adding independent macOS packaging.** The browser UI is deferred until its Gradio/Pillow dependencies have a
+**Beta 0.3.0b5 provides the core backend for OMD Home, the command line, and
+MCP.** The browser UI is deferred until its Gradio/Pillow dependencies have a
 compatible, audited installation. OMD Home does not require that browser UI.
 
 ## How conversion stays recoverable
@@ -39,19 +39,6 @@ Core conversion never depends on AI. Optional model work is isolated, so a
 missing model or failed call leaves the raw Markdown intact.
 
 ## Quick start
-
-> **First-install candidate:** the source prepares OMD Engine **0.3.0b6** with
-> Home **0.2.3**. It is not published yet. The current public Homebrew release
-> remains **0.3.0b5**; do not expect the commands below to install b6.
-
-For the independent candidate on macOS 14+, follow the
-[macOS engine guide](docs/macos-engine.md). A matching arm64 or x86_64 app
-contains Python and basic document converters. The base installation needs no
-Homebrew, Xcode/CLT, model download or all-language OCR data. The app ZIP does
-not create a bare `omd` command. Candidate artifacts are unsigned, not notarized,
-and retain the release gates listed in the guide.
-
-### Existing public Homebrew route
 
 ```bash
 brew install omd-local/omd/omd
@@ -78,6 +65,11 @@ Use OMD Home **0.2.2** with this backend for the matched Mac workflow, including
 recognition preferences, review-first enrichment, safe Markdown formatting,
 and cited vault answers. The plugin and backend are installed separately.
 Full setup: [中文指南](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.md) · [English guide](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.en.md).
+
+The **OMD Home 0.2.3 candidate** also uses the existing public **0.3.0b5**
+backend. Follow the [macOS CLI connection guide](docs/macos-engine.md) for
+installation checks, automatic discovery and Command Line Tools troubleshooting.
+The candidate plugin does not require a new engine runtime release.
 
 The command line can also convert directly or capture into an Obsidian folder:
 

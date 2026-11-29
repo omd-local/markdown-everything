@@ -1,131 +1,106 @@
-# Install the OMD Engine on macOS
+# Connect the OMD command-line backend to Obsidian on macOS
 
-> **0.3.0b6 release assets are not published**, paired with Home 0.2.3. Download
-> a new candidate's GitHub PR build artifacts using the steps below **only after
-> its dependency and license gates pass**. New binary uploads are currently blocked:
-> Cobble's original package copyright notice is missing, and the Intel wheel lock
-> includes known cryptography vulnerabilities with no fixed upstream Intel wheel.
-> See [third-party license status](third-party-licenses.md). Do not bypass these gates
-> with an older successful run. A draft PR does not publish a Release; the current public b5 wheel/source archive is not
-> this standalone app. Candidates are
-> unsigned and not notarized; stop and report Gatekeeper blocks. Third-party
-> notice completion, Intel, minimum-macOS and fresh-Mac Installer acceptance
-> remain open. Do not treat this page as proof those gates have passed.
+OMD Home is the Obsidian interface. Home, Inbox and the Markdown calendar can
+open without OMD installed. Capture, engine-backed AI and note enrichment use
+an independently installed OMD command-line backend. The plugin detects that
+backend; it does not run Homebrew or install system tools for you.
 
-OMD Home is the Obsidian interface. OMD Engine is a separate local runtime for
-capture and the Python-backed AI tools. Install the engine yourself; the plugin
-checks and connects to it without running a package manager.
+The **OMD Home 0.2.3 candidate uses the existing public OMD 0.3.0b5 backend**.
+Its required capture, capabilities and AI contracts are already in b5. Engine
+PR #16 supplies this connection guide, not a new engine release or an App/PKG
+download. Installing the Obsidian plugin itself requires no Apple signing or
+notarization setup.
 
-These steps install the prebuilt **OMD Engine** candidate from GitHub on the Mac
-you are testing. Older source archives and Homebrew formulas use a different
-installation path. The document-conversion bundles require **macOS 14 or newer**.
-
-Install the matching Home plugin using the same [English Mac guide](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.en.md#manual-install)
+Install the plugin using the [English Mac guide](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.en.md#manual-install)
 or [简体中文 Mac 指南](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.md#manual-install).
-The plugin and engine have separate PR artifacts.
 
-## Choose and install a prebuilt package
+## Install or check the existing CLI
 
-1. Sign in to GitHub on this Mac and open [Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16).
-2. Open **Checks**, choose a successful **Build independent macOS engine** run
-   for the PR revision you want to test, then open the workflow run's summary.
-   Use the summary's **Artifacts** section, rather than an individual job log.
-3. Check **Apple menu > About This Mac** and download the matching artifact:
-
-   | Your Mac | Artifact |
-   |---|---|
-   | Apple Silicon / Apple M series | `omd-engine-unsigned-arm64` |
-   | Intel | `omd-engine-unsigned-x86_64` |
-
-   The packages contain different native Python runtimes. Each artifact is
-   retained for **14 days** from its build. If it has expired, look for a newer
-   successful run on the same PR or report that no downloadable build remains.
-   Record the run URL when reporting your test result.
-4. Unpack the downloaded artifact ZIP. It may contain additional directories;
-   find `OMD-Engine-arm64.zip` or `OMD-Engine-x86_64.zip` inside it, matching your
-   chosen architecture. Unpack that inner ZIP, then move **OMD Engine.app** into
-   **Applications** or your home folder's **Applications**. This ZIP route does
-   not need an administrator installation. The artifact also contains a matching
-   `.pkg`, checksums and build metadata for separate installer acceptance.
-5. In Obsidian, open **Settings > OMD Home > Capture and processing**, then
-   **Detect OMD** or **Check again**. The plugin checks the installed app's
-   executable and capability contract.
-
-After a candidate is formally released, its published prebuilt packages will be
-available from the [official OMD releases](https://github.com/omd-local/markdown-everything/releases).
-The current candidate test route is the PR artifact above.
-
-The prebuilt engine includes Python and basic document converters. It does not
-run Homebrew, build Python packages on your computer, or require you to accept an
-Xcode license. OCR, video downloads, transcription, the browser UI and Ollama are
-separate optional capabilities. Missing optional tools do not require reinstalling
-the engine or downloading every OCR language.
-
-The plugin also finds an app in `~/Applications`, even when it is absent from
-your terminal's PATH. For another location, choose the engine executable under
-**Advanced OMD paths**:
-
-```text
-/Applications/OMD Engine.app/Contents/MacOS/omd
-```
-
-Existing custom executable overrides remain authoritative. Clear an old override
-to resume automatic discovery, or select the new app's executable explicitly.
-
-## Verify the engine and command-line entry point
-
-The independent installer can expose the `omd` command. It checks for an existing
-command before installing its link, so it does not replace a different Homebrew
-or user installation. If a conflicting command exists, use the app archive and
-select its executable in OMD Home, or deliberately resolve the old installation
-before retrying the installer.
-
-Moving an app from the archive does not add a global shell command. Verify that
-installation by using its complete path:
+With Homebrew already installed, run:
 
 ```bash
-"/Applications/OMD Engine.app/Contents/MacOS/omd" --version
-"/Applications/OMD Engine.app/Contents/MacOS/omd" capabilities --json
+brew install omd-local/omd/omd
 ```
 
-For a home-folder installation, use
-`"$HOME/Applications/OMD Engine.app/Contents/MacOS/omd"` instead. OMD Home can use
-either app directly; no shell profile edit is needed for the plugin.
+Wait for a successful completion before continuing. For an existing installation,
+use `brew update` followed by `brew upgrade omd-local/omd/omd` instead. If Homebrew
+reports an error, stop at that error; downloading dependency bottles does not
+mean OMD was installed.
 
-## Finish local AI setup only if you need it
+After installation succeeds, verify:
 
-1. Independently install and open [Ollama](https://ollama.com/download).
-2. In OMD Home, select the local answer or local writing model and run
-   **Check setup**.
-3. If that model is missing, use **Copy install command** beside the model. For
-   the default text model, run this in Terminal:
+```bash
+command -v omd
+omd --version
+omd capabilities --json
+omd doctor
+```
 
-   ```bash
-   ollama pull qwen3:4b-instruct
-   ```
+The capability response should report `package_version` as `0.3.0b5`,
+`protocol_version` as `1`, and `enrich_note.supported` as `true`.
+Local AI also uses `local_ollama_transport.version` equal to `1`.
+`omd doctor` lists installed and missing optional tools; install only the tools
+needed for the sources you plan to capture. The existing
+[manual installation route](../README.md#manual-install) describes Python and
+optional converters for users who manage their own environment.
 
-4. Wait for Ollama to finish the download, then return to OMD Home and run
-   **Check setup** again. The plugin refreshes the catalog and verifies the same
-   selected model; copying a command does not install or select anything.
+## Connect OMD Home
 
-Installing Ollama does not install a text model. A text model generates answers
-and writing suggestions; an embedding model such as `bge-m3` is separately used
-for semantic search. Keyword search remains available without an embedding model.
+1. In Obsidian, open **Settings > OMD Home > Capture and processing**.
+2. Choose **Detect OMD** or **Check again** and check the executable and version
+   shown by the plugin.
+3. If automatic discovery fails despite the commands above succeeding, use
+   **Advanced OMD paths** to select the absolute executable path printed by
+   `command -v omd`. Verify that exact executable with `--version` and
+   `capabilities --json`, then check again. An existing custom override remains
+   authoritative; clear a stale override to resume automatic discovery.
+4. Test Capture with a small public webpage or saved HTML file and AI options
+   off. Check the resulting Markdown before enabling optional processing.
 
-## If an earlier Homebrew installation failed
+OMD Home uses the selected executable directly. Installing the CLI does not
+require enabling the deferred browser UI. OCR, transcription and local models
+are optional and have their own readiness checks.
 
-The error **Xcode alone is not sufficient on Tahoe** belongs to the previous
-Homebrew installation path. A downloaded dependency bottle is not proof that OMD
-finished installing. The prebuilt engine can be installed independently of that
-failed Homebrew attempt.
+## Install local models only when needed
 
-If you intentionally continue using Homebrew, collect the complete install log,
-macOS version, installed Command Line Tools version and selected developer
-directory when reporting the failure. A response saying **install requested**
-does not verify that the requested installation or update completed. When tools
-are already installed, their version and the failing check need diagnosis before
-repeating the same installation request.
+Install and start [Ollama](https://ollama.com/download), select a text model in
+OMD Home, then run **Check setup**. If it is missing, use **Copy install command**
+and run that command in Terminal. For the default text model:
 
-For **omd not found**, first determine whether the app or another OMD executable
-exists. A missing installation and an existing executable outside PATH need
-different recovery steps. OMD Home shows the executable it actually checked.
+```bash
+ollama pull qwen3:4b-instruct
+```
+
+Wait for the download to finish and run **Check setup** again. Installing Ollama
+does not install a model. An embedding model such as `bge-m3` is a separate
+optional download for semantic search; follow the plugin's model guidance.
+Copying an install command does not execute it or select a different model.
+
+## If Homebrew reports Command Line Tools or Tahoe errors
+
+Errors such as **your Command Line Tools are outdated** or **Xcode alone is not
+sufficient on Tahoe** mean the Homebrew route has not finished. Retrying OMD
+detection will not complete a failed installation.
+
+Collect the complete failing command and error together with these read-only
+diagnostics:
+
+```bash
+sw_vers
+xcode-select -p
+pkgutil --pkg-info com.apple.pkg.CLTools_Executables
+brew config
+```
+
+Apple's [Command Line Tools installation guide](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)
+explains the installation dialog and checking Software Update after a macOS
+upgrade. The message **install requested** only acknowledges the request; finish
+the dialog or update and verify the result. When tools are already installed,
+check their version and selected directory before repeating the installation.
+Consult [Homebrew's installation requirements](https://docs.brew.sh/Installation)
+for the route your Mac supports. This guide does not resolve the underlying
+system-tool mismatch or require accepting a full Xcode license as a blanket fix.
+
+For **omd: command not found**, first confirm the installation completed. If an
+executable exists outside the shell PATH, select its verified absolute path in
+OMD Home. If it does not exist, finish the CLI installation before checking again.
