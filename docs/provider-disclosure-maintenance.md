@@ -5,20 +5,21 @@ preparing or executing a Hosted AI request. An unavailable disclosure blocks the
 request before loading credentials, validating a model, or calling the provider.
 It does not authorize sending Vault evidence to investigate the failure.
 
-## Official policy review: 2026-11-02
+## Official policy reviews
 
-Each provider below was reviewed independently on **2026-11-02**. The same
-calendar date records three separate reviews; each provider owns its
-`reviewed_on` value in `omd/provider_disclosure.py`.
+Each provider owns its `reviewed_on` value in `omd/provider_disclosure.py`.
+OpenAI and Anthropic were reviewed independently on **2026-11-02**. DeepSeek
+was reviewed again on **2026-11-18** after endpoint-specific API caching
+documentation supplied the missing handling detail.
 
 | Provider | Result | Official source and supported claims |
 | --- | --- | --- |
 | OpenAI | `ready` | [API data controls](https://developers.openai.com/api/docs/guides/your-data): API content is not used for training by default unless the customer opts in. Abuse-monitoring logs may contain inputs and outputs and are normally retained for up to 30 days, with legal or safety exceptions. Responses application-state storage, prompt caching, and other model or feature policies have separate rules. |
 | Anthropic | `ready` | [Organization data retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data): standard commercial API inputs and outputs are deleted within 30 days, subject to agreement, feature, policy-enforcement, and legal exceptions. Flagged content and feedback can have longer retention. |
-| DeepSeek | `unavailable` | [Privacy policy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html): the general policy describes processing and storage in the People's Republic of China and retention varying by purpose. It expressly excludes the rules governing downstream developer-application end-user personal data. It therefore does not establish how OMD Vault evidence sent through the API is retained. |
+| DeepSeek | `ready` | [API context caching](https://api-docs.deepseek.com/guides/kv_cache/): the API automatically persists input and output prefixes in a per-user disk cache; unused cache usually clears within hours to days. The reviewed [Open Platform terms](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) do not publish a complete API input/output retention or storage-location rule for evidence sent by downstream applications. The API documentation does not describe an OMD cache opt-out, so OMD does not claim zero retention. |
 
-The following supplementary official sources were also reviewed on
-**2026-11-02**:
+The following supplementary official sources were reviewed on the applicable
+provider date above:
 
 - Anthropic's [commercial model-training policy](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training)
   supports the no-training-by-default statement, with feedback and explicit
@@ -27,11 +28,15 @@ The following supplementary official sources were also reviewed on
   describes mandatory safety retention for selected models, including exceptions
   to some zero-data-retention arrangements. Its [API retention documentation](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)
   describes endpoint and feature distinctions, including schema caching.
+- DeepSeek's [cache announcement](https://api-docs.deepseek.com/news/news0802/#security-concerns)
+  states that caches are isolated per user; it does not define an API-key
+  or account boundary. This concerns the cache, not all provider records.
 - DeepSeek's [Open Platform terms](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html)
-  describe downstream developer responsibilities and scope limitations but do
-  not establish a verifiable API input/output retention period for OMD's use.
-  The [API FAQ](https://api-docs.deepseek.com/faq/) did not yield retrievable policy
-  content during this review and is not evidence for a retention claim.
+  describe downstream developer responsibilities and scope limitations. The
+  endpoint-specific context-caching documentation is the basis for the API cache
+  statement. The general privacy policy was also reviewed, but it explicitly
+  excludes downstream developer-application end-user processing rules and is
+  therefore not used to claim an API retention period or storage location.
 
 OMD's OpenAI adapter uses `/v1/responses` with `store=false`. This setting is not
 a promise of zero retention: abuse-monitoring logs, prompt caches, and applicable
@@ -40,11 +45,12 @@ adapter setting only. OMD does not configure a provider-approved zero-data-reten
 agreement. The Anthropic adapter uses `/v1/messages`; its structured-output schema
 does not establish zero retention either.
 
-DeepSeek has `verified=False`. Its fresh review date records an audit that could
-not verify the applicable policy, not permission to send data. Keep it blocked
-until official sources establish the API data-handling statements needed for
-OMD's downstream application. This conclusion does not claim that no such policy
-exists; the reviewed sources do not resolve it.
+The DeepSeek adapter uses `/chat/completions`. The reviewed API documentation
+does not describe an OMD cache opt-out, so the disclosure states the automatic
+cache behavior and the remaining uncertainty about complete API retention and
+storage location before consent. `verified=True` means these conservative
+statements were verified against current official sources; it is not a claim of
+zero retention or a provider-approved zero-data-retention agreement.
 
 ## Freshness and renewal
 
@@ -53,10 +59,11 @@ on `reviewed_on` through `reviewed_on + 90 days`. Future-dated reviews, missing
 records, empty policy metadata, unverified records, and older reviews fail
 closed. Unknown providers also fail closed.
 
-For the reviews above, **2027-01-31** is the last usable day for OpenAI and
-Anthropic; **2027-02-01** is the first expired day. DeepSeek remains unavailable
-throughout. The default maintenance gate starts failing on **2027-01-17**, 14 days
-before the last usable day.
+For OpenAI and Anthropic, **2027-01-31** is the last usable day and
+**2027-02-01** is the first expired day. Their maintenance gate starts failing
+on **2027-01-17**. For DeepSeek, **2027-02-16** is the last usable day,
+**2027-02-17** is the first expired day, and its maintenance gate starts failing
+on **2027-02-02**. A review of one provider never renews another.
 
 To renew a provider:
 
@@ -81,8 +88,9 @@ Run the dependency-free check locally:
 ```sh
 make check-disclosures
 python -m omd.provider_disclosure --as-of 2026-11-02
+python -m omd.provider_disclosure --as-of 2026-11-18
 python -m omd.provider_disclosure --as-of 2027-01-17
-python -m omd.provider_disclosure --as-of 2027-02-01
+python -m omd.provider_disclosure --as-of 2027-02-02
 ```
 
 Without `--as-of`, the check uses the machine's current date. The flag supports
@@ -93,8 +101,8 @@ within the warning interval; otherwise it is 0.
 
 A recently reviewed, deliberately unverified provider emits a warning but does
 not by itself fail this maintenance check. It still blocks all Hosted AI
-requests and becomes review-due on the same schedule. This distinguishes an
-explicitly documented unavailable provider from an unattended policy expiry.
+requests and becomes review-due on the same schedule. No current provider is in
+that state; the rule remains part of the fail-closed maintenance contract.
 
 `make release-tag` depends on this check. The CI disclosure job also runs on
 push/PR events, manual dispatch, and a weekly Monday 09:00 UTC schedule. Scheduled
@@ -153,17 +161,20 @@ so an earlier capability result cannot authorize a later expired request.
 
 ## Versioning and client follow-up
 
-This backend change requires a distinct package version. Release `0.3.0b4` distinguishes this fix from the previously published
-`0.3.0b2` and `0.3.0b3` identifiers. The wheel and source distribution embed
-the release commit in `omd/_build_info.py`; capabilities report it as
-`build_revision` without requiring an environment variable. Protocol v1 remains unchanged because
-capabilities and safe error metadata are additive. Reinstalling the same unpatched version does not resolve this failure.
+The public candidate is `0.3.0b6`, a distinct version from the published
+`0.3.0b5` whose DeepSeek disclosure remains blocked. The original tested
+provider adapter already shipped in b5; this candidate carries the later
+2026-11-18 disclosure and its boundary regressions. Do not replace b5 assets
+under the same version. Protocol v1 remains unchanged because capabilities and
+safe error metadata are compatible. The wheel embeds its build commit in
+`omd/_build_info.py`; the PR artifact records both the PR head and tested merge
+commit. Publishing a release and updating Homebrew remain separate steps.
 
-OMD Home still needs its own integration change: query disclosure readiness
+OMD Home clients must query disclosure readiness
 before collecting Vault evidence, stop immediately with zero evidence when
 unavailable, and handle `disclosure_unavailable` from both preparation and
 execution. Show a clear **"Nothing was sent"** error with the provider and policy
 review context instead of the generic bridge-failed message. Do not fall back to
 another provider or retry by sending evidence. An absent or unsupported
 readiness contract needs a safe compatibility path, not an assumption of
-readiness. These client changes are not implemented by this backend update.
+readiness.

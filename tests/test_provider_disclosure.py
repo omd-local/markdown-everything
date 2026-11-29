@@ -10,16 +10,23 @@ from omd import provider_disclosure as disclosures
 from omd.provider_disclosure import ProviderDisclosureUnavailableError
 
 REVIEW_DATE = date(2026, 11, 2)
+DEEPSEEK_REVIEW_DATE = date(2026, 11, 18)
+PROVIDER_REVIEW_DATES = {
+    "openai": REVIEW_DATE,
+    "anthropic": REVIEW_DATE,
+    "deepseek": DEEPSEEK_REVIEW_DATE,
+}
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "deepseek"])
 @pytest.mark.parametrize("age", [0, 90])
 def test_verified_disclosure_is_available_through_day_90(provider, age):
+    review_date = PROVIDER_REVIEW_DATES[provider]
     disclosure = disclosures.get_provider_disclosure(
-        provider, as_of=REVIEW_DATE + timedelta(days=age)
+        provider, as_of=review_date + timedelta(days=age)
     )
     assert disclosure.provider == provider
-    assert disclosure.reviewed_on == REVIEW_DATE
+    assert disclosure.reviewed_on == review_date
     assert disclosure.destination_domain == f"api.{provider}.com"
     assert disclosure.verified is True
 
@@ -42,20 +49,26 @@ def test_anthropic_disclosure_preserves_retention_exceptions():
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "deepseek"])
 @pytest.mark.parametrize("age", [-1, 91])
 def test_out_of_date_disclosure_fails_closed_with_safe_metadata(provider, age):
+    review_date = PROVIDER_REVIEW_DATES[provider]
     with pytest.raises(ProviderDisclosureUnavailableError, match="out of date") as error:
-        disclosures.get_provider_disclosure(provider, as_of=REVIEW_DATE + timedelta(days=age))
+        disclosures.get_provider_disclosure(provider, as_of=review_date + timedelta(days=age))
     assert error.value.to_dict() == {"provider": provider, "code": "disclosure_unavailable"}
 
 
-@pytest.mark.parametrize("age", [0, 90, 91])
-def test_deepseek_audit_date_does_not_imply_verified_api_handling(age):
-    record = disclosures._DISCLOSURES["deepseek"]
-    assert record.reviewed_on == REVIEW_DATE
-    assert record.verified is False
-    assert "People's Republic of China" in record.data_handling_summary
-    with pytest.raises(ProviderDisclosureUnavailableError) as error:
-        disclosures.get_provider_disclosure("deepseek", as_of=REVIEW_DATE + timedelta(days=age))
-    assert error.value.to_dict() == {"provider": "deepseek", "code": "disclosure_unavailable"}
+def test_deepseek_disclosure_states_automatic_cache_and_retention_limits():
+    disclosure = disclosures.get_provider_disclosure(
+        "deepseek", as_of=DEEPSEEK_REVIEW_DATE
+    )
+    assert disclosure.policy_url == "https://api-docs.deepseek.com/guides/kv_cache/"
+    assert disclosure.storage_disabled is False
+    assert disclosure.verified is True
+    assert "api.deepseek.com/chat/completions" in disclosure.data_handling_summary
+    assert "enabled by default" in disclosure.data_handling_summary
+    assert "per-user disk cache" in disclosure.data_handling_summary
+    assert "hours to days" in disclosure.data_handling_summary
+    assert "do not publish a complete API input/output retention" in disclosure.data_handling_summary
+    assert "does not describe an OMD cache opt-out" in disclosure.data_handling_summary
+    assert "does not claim zero retention" in disclosure.data_handling_summary
 
 
 @pytest.mark.parametrize("provider", ["ollama", "unknown", "sk-secret Vault evidence HTTP body", "", None])
@@ -69,9 +82,9 @@ def test_unknown_provider_is_not_echoed_in_error(provider):
 def test_missing_known_provider_keeps_safe_provider_identity(monkeypatch):
     monkeypatch.delitem(disclosures._DISCLOSURES, "openai")
     with pytest.raises(ProviderDisclosureUnavailableError) as error:
-        disclosures.get_provider_disclosure("openai", as_of=REVIEW_DATE)
+        disclosures.get_provider_disclosure("openai", as_of=DEEPSEEK_REVIEW_DATE)
     assert error.value.to_dict() == {"provider": "openai", "code": "disclosure_unavailable"}
-    assert disclosures.check_disclosures(as_of=REVIEW_DATE)["review_due"] == ["openai"]
+    assert disclosures.check_disclosures(as_of=DEEPSEEK_REVIEW_DATE)["review_due"] == ["openai"]
 
 
 @pytest.mark.parametrize("field", ["policy_url", "data_handling_summary"])
@@ -133,10 +146,19 @@ def test_cloud_request_preview_rejects_blank_model_and_capability(field):
         )
 
 
-@pytest.mark.parametrize("age, due", [(0, False), (75, False), (76, True), (90, True), (91, True)])
-def test_maintenance_gate_fails_fourteen_days_before_expiry(age, due):
-    report = disclosures.check_disclosures(as_of=REVIEW_DATE + timedelta(days=age))
-    assert report["review_due"] == (["openai", "anthropic", "deepseek"] if due else [])
+@pytest.mark.parametrize(
+    "as_of, review_due",
+    [
+        (date(2026, 11, 18), []),
+        (date(2027, 1, 16), []),
+        (date(2027, 1, 17), ["openai", "anthropic"]),
+        (date(2027, 2, 1), ["openai", "anthropic"]),
+        (date(2027, 2, 2), ["openai", "anthropic", "deepseek"]),
+        (date(2027, 2, 17), ["openai", "anthropic", "deepseek"]),
+    ],
+)
+def test_maintenance_gate_tracks_each_provider_review_independently(as_of, review_due):
+    assert disclosures.check_disclosures(as_of=as_of)["review_due"] == review_due
 
 
 def test_maintenance_gate_rejects_future_review_and_invalid_threshold():
@@ -145,13 +167,13 @@ def test_maintenance_gate_rejects_future_review_and_invalid_threshold():
         disclosures.check_disclosures(as_of=REVIEW_DATE, warn_within_days=-1)
 
 
-@pytest.mark.parametrize("as_of, exit_code", [("2026-11-02", 0), ("2027-01-17", 1), ("2027-02-01", 1)])
+@pytest.mark.parametrize("as_of, exit_code", [("2026-11-18", 0), ("2027-01-17", 1), ("2027-02-02", 1)])
 def test_maintenance_cli_is_offline_and_never_renews_reviews(monkeypatch, capsys, as_of, exit_code):
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: pytest.fail("network access"))
     before = dict(disclosures._DISCLOSURES)
     assert disclosures.main(["--as-of", as_of]) == exit_code
     output = capsys.readouterr()
     assert json.loads(output.out)["checked_on"] == as_of
-    assert "deepseek: disclosure_unavailable" in output.err
+    assert "deepseek: disclosure_unavailable" not in output.err
     assert ("ERROR: disclosure review due" in output.err) == bool(exit_code)
     assert disclosures._DISCLOSURES == before

@@ -5,11 +5,11 @@ open without OMD installed. Capture, engine-backed AI and note enrichment use
 an independently installed OMD command-line backend. The plugin detects that
 backend; it does not run Homebrew or install system tools for you.
 
-The **OMD Home 0.2.3 candidate uses the existing public OMD 0.3.0b5 backend**.
-Its required capture, capabilities and AI contracts are already in b5. Engine
-PR #16 supplies this connection guide, not a new engine release or an App/PKG
-download. Installing the Obsidian plugin itself requires no Apple signing or
-notarization setup.
+The **OMD Home 0.2.3 candidate supports basic Capture with public OMD 0.3.0b5**.
+Optional **DeepSeek testing requires the OMD 0.3.0b6 candidate** from
+[Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16).
+This is an independently installed Python CLI wheel; installing the Obsidian
+plugin itself requires no Apple signing or notarization setup.
 
 Install the plugin using the [English Mac guide](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.en.md#manual-install)
 or [简体中文 Mac 指南](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.md#manual-install).
@@ -60,6 +60,54 @@ optional converters for users who manage their own environment.
 OMD Home uses the selected executable directly. Installing the CLI does not
 require enabling the deferred browser UI. OCR, transcription and local models
 are optional and have their own readiness checks.
+
+## Test the b6 DeepSeek candidate
+
+Keep the existing b5 installation for basic Capture. For DeepSeek testing,
+install b6 alongside it:
+
+1. Open [Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16),
+   choose its latest successful **CI** run under **Checks**, then download
+   **omd-engine-pr-wheel** from **Artifacts**. GitHub requires sign-in to download
+   artifacts. Each artifact is kept for 14 days; use a current successful run.
+2. Extract the ZIP. Open `build-info.json` and check its PR head, tested commit,
+   and workflow run URL against that run. In Terminal, enter the extracted
+   folder and run `shasum -a 256 -c SHA256SUMS`; all files should report `OK`.
+   These checks detect mismatched files, not a separately signed release.
+3. Check `python3 --version`. The core CLI requires Python 3.10+; Python 3.11+
+   also supports the optional Pillow 13 document tools. If Python is missing,
+   install the macOS installer from [python.org](https://www.python.org/downloads/macos/),
+   finish its installer, then open a new Terminal and check again.
+4. Create a new environment. The directory below must not already contain an
+   environment; choose a different new directory if you have used it before.
+   Replace the wheel path with the extracted wheel's absolute path:
+
+   ```bash
+   python3 -m venv "$HOME/.local/share/omd/b6-test"
+   "$HOME/.local/share/omd/b6-test/bin/python" -m pip install "/absolute/path/omd-0.3.0b6-py3-none-any.whl"
+   "$HOME/.local/share/omd/b6-test/bin/omd" --version
+   "$HOME/.local/share/omd/b6-test/bin/omd" capabilities --json
+   ```
+
+   Expect `omd 0.3.0b6`, `protocol_version: 1`, and a DeepSeek disclosure record
+   with `status: "ready"`, `reviewed_on: "2026-11-18"`, and
+   `expires_on: "2027-02-16"`. An expired review still blocks sending.
+5. Return to **Settings > OMD Home > Capture and processing > Advanced OMD paths**.
+   Set the OMD executable override to the absolute path of
+   `~/.local/share/omd/b6-test/bin/omd` (expand `~` to your home directory).
+   If a Python override is needed, use that environment's `bin/python`.
+   Run **Check again** and confirm b6 before selecting DeepSeek.
+   Follow the plugin's credential and per-request consent steps. A ready
+   disclosure does not validate a key or guarantee model availability.
+
+The artifact contains the core CLI and its license, not Python, OCR,
+transcription, or document converters. Before using this environment for
+Capture, run its `omd doctor` and install the optional tools required for your
+source using the [manual installation guidance](../README.md#manual-install).
+Use the same environment's `bin/python -m pip` for Python conversion packages.
+For a basic capture test with existing tools, select the verified b5 executable
+again in **Advanced OMD paths**, then run **Check again**. Do not uninstall b5 or
+run `sudo pip` to try the candidate.
 
 ## Install local models only when needed
 
