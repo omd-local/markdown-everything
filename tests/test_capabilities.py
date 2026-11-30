@@ -154,7 +154,7 @@ def test_hosted_disclosure_capabilities_exact_contract_is_offline(monkeypatch):
     monkeypatch.setattr("omd.provider_models.validate_selected_model", forbidden)
     monkeypatch.setattr("omd.ai_providers.request_text", forbidden)
     monkeypatch.setattr("omd.doctor.tesseract_readiness", lambda: _tesseract_ready())
-    as_of = date(2026, 11, 2)
+    as_of = date(2026, 11, 18)
     payload = capabilities_payload(as_of=as_of)
     assert set(payload) == {
         "package_version", "protocol_version", "build_revision", "config_schema",
@@ -167,7 +167,7 @@ def test_hosted_disclosure_capabilities_exact_contract_is_offline(monkeypatch):
     }
     assert payload["hosted_ai_disclosure"] == {
         "schema_version": 1,
-        "checked_on": "2026-11-02",
+        "checked_on": "2026-11-18",
         "max_age_days": 90,
         "providers": {
             "openai": {
@@ -181,22 +181,34 @@ def test_hosted_disclosure_capabilities_exact_contract_is_offline(monkeypatch):
                 "policy_url": "https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data",
             },
             "deepseek": {
-                "status": "unavailable", "code": "disclosure_unavailable", "reason": "unverified",
-                "reviewed_on": "2026-11-02", "expires_on": "2027-01-31",
-                "policy_url": "https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html",
+                "status": "ready", "code": None, "reason": None,
+                "reviewed_on": "2026-11-18", "expires_on": "2027-02-16",
+                "policy_url": "https://api-docs.deepseek.com/guides/kv_cache/",
             },
         },
     }
     assert json.loads(capabilities_json(as_of=as_of)) == payload
-    for boundary, status, reason in [
-        (date(2027, 1, 31), "ready", None),
-        (date(2027, 2, 1), "unavailable", "expired"),
+    for boundary, other_status, deepseek_status in [
+        (date(2027, 1, 31), "ready", "ready"),
+        (date(2027, 2, 1), "unavailable", "ready"),
+        (date(2027, 2, 16), "unavailable", "ready"),
+        (date(2027, 2, 17), "unavailable", "unavailable"),
     ]:
         providers = capabilities_payload(as_of=boundary)["hosted_ai_disclosure"]["providers"]
-        for provider in ("openai", "anthropic"):
+        for provider in ("openai", "anthropic", "deepseek"):
+            status = deepseek_status if provider == "deepseek" else other_status
             assert providers[provider]["status"] == status
-            assert providers[provider]["reason"] == reason
-        assert providers["deepseek"]["status"] == "unavailable"
+            assert providers[provider]["reason"] == ("expired" if status == "unavailable" else None)
+
+
+def test_deepseek_disclosure_is_not_ready_before_its_independent_review(monkeypatch):
+    monkeypatch.setattr("omd.doctor.tesseract_readiness", lambda: _tesseract_ready())
+    record = capabilities_payload(as_of=date(2026, 11, 2))["hosted_ai_disclosure"]["providers"]["deepseek"]
+    assert record == {
+        "status": "unavailable", "code": "disclosure_unavailable", "reason": "not_yet_reviewed",
+        "reviewed_on": "2026-11-18", "expires_on": "2027-02-16",
+        "policy_url": "https://api-docs.deepseek.com/guides/kv_cache/",
+    }
 
 
 def test_missing_disclosure_capabilities_exact_record(monkeypatch):

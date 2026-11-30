@@ -749,7 +749,8 @@ def test_disclosure_failure_has_same_contract_before_all_external_work(monkeypat
         provider=provider, model="selected-model", capability="note_organisation",
         operation="Organise note", system_prompt="Preserve claims.", max_output_tokens=128,
     )
-    as_of = date(2026, 11, 2)
+    disclosure = provider_disclosure._DISCLOSURES[provider]
+    as_of = disclosure.reviewed_on
     if state == "expired":
         as_of += timedelta(days=91)
     elif state == "missing":
@@ -781,8 +782,9 @@ def test_disclosure_failure_has_same_contract_before_all_external_work(monkeypat
     assert calls == []
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "deepseek"])
 def test_prepared_consent_does_not_bypass_newly_expired_disclosure(provider):
+    from omd import provider_disclosure
     from omd.ai_service import AIServiceError, AITextTask, create_text_task_consent, execute_text_task
 
     task = AITextTask(
@@ -790,8 +792,9 @@ def test_prepared_consent_does_not_bypass_newly_expired_disclosure(provider):
         operation="Organise note", system_prompt="Preserve claims.", max_output_tokens=128,
     )
     source = "Synthetic fixture only"
+    reviewed_on = provider_disclosure._DISCLOSURES[provider].reviewed_on
     grant = create_text_task_consent(
-        task, source_text=source, as_of=date(2026, 11, 2), now=lambda: 100.0,
+        task, source_text=source, as_of=reviewed_on, now=lambda: 100.0,
     )
 
     def forbidden(*args, **kwargs):
@@ -800,7 +803,7 @@ def test_prepared_consent_does_not_bypass_newly_expired_disclosure(provider):
     with pytest.raises(AIServiceError) as error:
         execute_text_task(
             task, source_text=source, consent_granted=True, consent_grant=grant,
-            as_of=date(2026, 11, 2) + timedelta(days=91), now=lambda: 101.0,
+            as_of=reviewed_on + timedelta(days=91), now=lambda: 101.0,
             credential_loader=forbidden, model_validator=forbidden, requester=forbidden,
         )
     assert error.value.to_dict() == {"provider": provider, "code": "disclosure_unavailable"}
@@ -813,3 +816,76 @@ def test_service_error_payload_excludes_secrets_evidence_and_http_body():
     error = AIServiceError("openai", "disclosure_unavailable", private)
     error.__cause__ = RuntimeError(private)
     assert error.to_dict() == {"provider": "openai", "code": "disclosure_unavailable"}
+
+
+def test_deepseek_uses_truthful_preview_and_matching_per_task_consent(monkeypatch):
+    from omd.ai_providers import AIProviderResponse
+    from omd.ai_service import (
+        AIServiceError, AITextTask, create_text_task_consent, execute_text_task,
+        prepare_text_task,
+    )
+
+    def forbidden_network(*args, **kwargs):
+        raise AssertionError("test must not contact a provider")
+
+    monkeypatch.setattr("urllib.request.urlopen", forbidden_network)
+    source = "Synthetic fixture only"
+    reviewed_on = date(2026, 11, 18)
+    task = AITextTask(
+        provider="deepseek", model="deepseek-chat", capability="note_organisation",
+        operation="Organise note", system_prompt="Preserve claims.", max_output_tokens=128,
+    )
+    preview = prepare_text_task(task, source_text=source, as_of=reviewed_on)
+    assert preview.destination_domain == "api.deepseek.com"
+    assert preview.policy_url == "https://api-docs.deepseek.com/guides/kv_cache/"
+    assert "enabled by default" in preview.data_handling_summary
+    assert "does not claim zero retention" in preview.data_handling_summary
+
+    calls = []
+
+    def load_credential(provider):
+        calls.append(("credential", provider))
+        return "synthetic-test-key"
+
+    def validate_model(provider, model, **kwargs):
+        calls.append(("model", provider, model))
+        return _availability(provider, model)
+
+    def request_text(request):
+        calls.append(("request", request.provider, request.model, request.user))
+        return AIProviderResponse(
+            provider="deepseek", model="deepseek-chat", text="Organised fixture",
+            usage={}, timing={},
+        )
+
+    common = dict(
+        as_of=reviewed_on, now=lambda: 101.0,
+        credential_loader=load_credential, model_validator=validate_model,
+        requester=request_text,
+    )
+    with pytest.raises(AIServiceError) as error:
+        execute_text_task(task, source_text=source, consent_granted=False, **common)
+    assert error.value.code == "consent_required"
+    assert calls == []
+
+    grant = create_text_task_consent(
+        task, source_text=source, as_of=reviewed_on, now=lambda: 100.0,
+    )
+    with pytest.raises(AIServiceError) as error:
+        execute_text_task(
+            task, source_text="Changed fixture", consent_granted=True,
+            consent_grant=grant, **common,
+        )
+    assert error.value.code == "consent_mismatch"
+    assert calls == []
+
+    result = execute_text_task(
+        task, source_text=source, consent_granted=True, consent_grant=grant, **common,
+    )
+    assert result.text == "Organised fixture"
+    assert result.actual_model == "deepseek-chat"
+    assert calls == [
+        ("credential", "deepseek"),
+        ("model", "deepseek", "deepseek-chat"),
+        ("request", "deepseek", "deepseek-chat", source),
+    ]
