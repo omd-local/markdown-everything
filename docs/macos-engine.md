@@ -7,12 +7,14 @@ backend; it does not run Homebrew or install system tools for you.
 
 The **OMD Home 0.2.3 candidate supports basic Capture with public OMD 0.3.0b5**.
 Optional **DeepSeek testing requires the OMD 0.3.0b6 candidate** from
-[Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16).
+[merged Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16).
+The latest public engine Release and Homebrew formula remain **0.3.0b5**;
+merging the PR does not upgrade an existing installation.
 This is an independently installed Python CLI wheel; installing the Obsidian
 plugin itself requires no Apple signing or notarization setup.
 
-Install the plugin using the [English Mac guide](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.en.md#manual-install)
-or [简体中文 Mac 指南](https://github.com/omd-local/obsidian-omd-home/blob/agent/public-beta-first-install/docs/getting-started-mac.md#manual-install).
+Install the plugin using the [English Mac guide](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.en.md#manual-install)
+or [简体中文 Mac 指南](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.md#manual-install).
 
 ## Install or check the existing CLI
 
@@ -66,12 +68,18 @@ are optional and have their own readiness checks.
 Keep the existing b5 installation for basic Capture. For DeepSeek testing,
 install b6 alongside it:
 
-1. Open [Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16),
-   choose its latest successful **CI** run under **Checks**, then download
-   **omd-engine-pr-wheel** from **Artifacts**. GitHub requires sign-in to download
-   artifacts. Each artifact is kept for 14 days; use a current successful run.
-2. Extract the ZIP. Open `build-info.json` and check its PR head, tested commit,
-   and workflow run URL against that run. In Terminal, enter the extracted
+1. Open [verified CI run 46249262677](https://github.com/omd-local/markdown-everything/actions/runs/46249262677)
+   and download [**omd-engine-pr-wheel**](https://github.com/omd-local/markdown-everything/actions/runs/46249262677/artifacts/15304603905).
+   GitHub requires sign-in. This fixed artifact expires on **2026-12-13**;
+   the merged PR does not promise a replacement run. If it expires or cannot be
+   downloaded, follow the [pinned merged-source alternative](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.en.md#deepseek-merged-source)
+   ([中文备用路线](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.md#deepseek-merged-source)),
+   then continue at step 5 below.
+2. Extract the ZIP. Open `build-info.json` and check that its PR head is
+   `6c115890ff7836c63a1705c8457ae001882e4a65`; retain its tested commit and
+   workflow run URL. The installed wheel's `build_revision` must match that
+   original `tested_commit`, not the later squash merge `8f9a722` used by the
+   source alternative. In Terminal, enter the extracted
    folder and run `shasum -a 256 -c SHA256SUMS`; all files should report `OK`.
    These checks detect mismatched files, not a separately signed release.
 3. Check `python3 --version`. The core CLI requires Python 3.10+; Python 3.11+
