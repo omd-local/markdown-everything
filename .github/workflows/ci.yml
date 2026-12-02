@@ -55,6 +55,7 @@ jobs:
         run: python -m compileall -q -x '(^|/)\._' omd tests
 
   wheel:
+    needs: [disclosure-review, test, dependency-audit]
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -79,6 +80,49 @@ jobs:
           "$RUNNER_TEMP/omd-wheel/bin/omd-ui" --help
           "$RUNNER_TEMP/omd-wheel/bin/omd" --help >/dev/null
           "$RUNNER_TEMP/omd-wheel/bin/omd-mcp" </dev/null
+      - name: Prepare pull-request wheel download
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          from omd import __version__
+
+          wheels = list(Path("dist").glob("*.whl"))
+          assert len(wheels) == 1, "Expected exactly one tested wheel"
+          output = Path("dist/pr-candidate")
+          output.mkdir()
+          shutil.copy2(wheels[0], output / wheels[0].name)
+          shutil.copy2("docs/pr-wheel-testing.md", output / "TESTING.md")
+          info = {
+              "package_version": __version__,
+              "pull_request_head": os.environ["PR_HEAD_SHA"],
+              "tested_commit": os.environ["GITHUB_SHA"],
+              "workflow_run_url": (
+                  f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+                  f"/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+              ),
+          }
+          (output / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
+          checksums = [
+              f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
+              for path in sorted(output.iterdir())
+          ]
+          (output / "SHA256SUMS").write_text("\n".join(checksums) + "\n")
+          PY
+      - name: Upload tested pull-request wheel
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: omd-engine-pr-wheel
+          path: dist/pr-candidate/
+          if-no-files-found: error
+          retention-days: 14
 
   dependency-audit:
     if: github.event_name != 'schedule'

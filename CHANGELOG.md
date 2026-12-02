@@ -3,6 +3,66 @@
 All notable changes are documented here. Version numbers follow Semantic
 Versioning and Python's beta-version convention.
 
+## 0.3.0b6 - Unreleased
+
+### Fixed
+
+- Restore DeepSeek Hosted AI readiness using the independently reviewed
+  2026-11-18 API disclosure: context caching is enabled by default, unused
+  per-user disk cache usually clears within hours to days, and complete API
+  retention and storage-location rules remain unspecified. The consent preview
+  makes no zero-retention claim. Per-task consent and disclosure expiry remain
+  mandatory before credentials, model validation, or provider requests.
+- Protect provider-specific review dates, expiry boundaries, offline readiness,
+  and a matching-source DeepSeek consent flow with regression tests. The JSON
+  mode and disabled-thinking request behavior already present in b5 is retained.
+
+### Testing and compatibility
+
+- Provide an `omd-engine-pr-wheel` artifact on successful pull-request CI, with
+  wheel checksums, source identities, and isolated-install instructions. It is
+  a Python CLI candidate, installed separately from the Obsidian plugin.
+- Use this distinct b6 candidate for DeepSeek testing with OMD Home PR #8.
+  Basic Capture remains compatible with public b5. Protocol v1 and the core's
+  dependency-free installation are unchanged; no phone-capture or experimental
+  answer-verifier functionality is included.
+
+## 0.3.0b5 - 2026-11-25
+
+### Added
+
+- Publish the Mac backend interfaces used by OMD Home 0.2.2: OCR and speech
+  recognition preferences, capture progress and actual saved-note identity,
+  safe Markdown formatting and transcript repair, review-first multilingual
+  enrichment, and cited vault answers with local retrieval.
+- Support explicit custom ports on loopback Ollama endpoints while rejecting
+  remote hosts, URL credentials, non-root paths, queries, fragments, proxies,
+  and redirects for local-model operations.
+- Keep hosted answers provider-scoped, bounded, and gated by per-request
+  consent and current disclosure readiness.
+
+### Fixed
+
+- Preserve the requested Rednote/Xiaohongshu post identity when parsing page
+  state, tolerate supported JavaScript state literals, and refuse unrelated
+  feed entries instead of saving them as the requested source.
+- Preserve the public multiline candidate-evidence validation and safe error
+  metadata while integrating newer enrichment and capture behavior.
+
+### Compatibility
+
+- Pair this backend with OMD Home 0.2.2. The older beta-4 recognition/enrichment
+  workaround is unnecessary after both components have been updated.
+- The CLI and MCP remain protocol v1, with additive capabilities. Existing
+  source notes remain ordinary Markdown; model suggestions still require
+  explicit review before Apply.
+- Browser UI remains deferred and the audited Pillow 13 core distribution is
+  retained. Optional transcription, Ollama models, and the Calendar helper
+  are installed separately; capture does not require AI.
+- DeepSeek remains unavailable under the reviewed disclosure policy. iPhone
+  direct capture and experimental answer-verifier/benchmark prototypes are
+  outside this coordinated Mac release.
+
 ## 0.3.0b4 - 2026-11-02
 
 ### Fixed

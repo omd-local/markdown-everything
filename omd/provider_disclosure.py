@@ -90,21 +90,19 @@ _DISCLOSURES = {
     "deepseek": ProviderDisclosure(
         provider="deepseek",
         destination_domain="api.deepseek.com",
-        policy_url=(
-            "https://cdn.deepseek.com/policies/en-US/"
-            "deepseek-privacy-policy.html"
-        ),
+        policy_url="https://api-docs.deepseek.com/guides/kv_cache/",
         data_handling_summary=(
-            "DeepSeek's general privacy policy describes processing and storage "
-            "in the People's Republic of China and retention that varies by "
-            "purpose. Its scope excludes downstream application end-user "
-            "processing rules. The reviewed official API terms do not establish "
-            "a verifiable API input/output retention policy for OMD Vault "
-            "evidence. Hosted requests remain unavailable pending clarification."
+            "Request content is sent to api.deepseek.com/chat/completions. "
+            "DeepSeek API context caching is enabled by default and persists "
+            "input and output prefixes in a per-user disk cache; unused cache "
+            "usually clears within hours to days. The reviewed Open Platform "
+            "terms do not publish a complete API input/output retention or "
+            "storage-location rule for evidence sent by downstream applications. "
+            "The API documentation does not describe an OMD cache opt-out, so "
+            "OMD does not claim zero retention."
         ),
-        reviewed_on=date(2026, 11, 2),
+        reviewed_on=date(2026, 11, 18),
         storage_disabled=False,
-        verified=False,
     ),
 }
 
