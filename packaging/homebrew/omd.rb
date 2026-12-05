@@ -4,8 +4,8 @@ class Omd < Formula
   desc "One command. Anything (URL, doc, image, reel, podcast) to Markdown"
   homepage "https://github.com/omd-local/markdown-everything"
   # Update url + sha256 on each release. See packaging/homebrew/README.md for steps.
-  url "https://github.com/omd-local/markdown-everything/releases/download/v0.3.0b5/omd-0.3.0b5.tar.gz"
-  sha256 "1bd98a1ac961d9d5a82eb01bb46d3a60424371fc019a4f716731c92f5f1ffc24"
+  url "https://github.com/omd-local/markdown-everything/releases/download/v0.3.0b6/omd-0.3.0b6.tar.gz"
+  sha256 "6d2f8bda363ca7504ae7609b5b9c35bb6010b67f72411f4054a67fdee331e83e"
   license "MIT"
   head "https://github.com/omd-local/markdown-everything.git", branch: "main"
 
@@ -52,9 +52,9 @@ class Omd < Formula
       In OMD Home settings, set the OMD executable path to:
           #{opt_bin}/omd
 
-      This core release excludes the separately maintained browser UI.
-      omd-ui explains its unavailability; it does
-      not start a browser server. OMD Home does not require the browser UI.
+      The browser UI remains outside this core release. omd-ui explains its
+      unavailability; it does not start a browser server. OMD Home does not
+      require the browser UI.
 
       Verify the command-line and MCP entry points:
           omd --help
