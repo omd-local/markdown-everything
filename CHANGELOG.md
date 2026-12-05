@@ -3,7 +3,7 @@
 All notable changes are documented here. Version numbers follow Semantic
 Versioning and Python's beta-version convention.
 
-## 0.3.0b6 - Unreleased
+## 0.3.0b6 - 2026-12-05
 
 ### Fixed
 
@@ -16,16 +16,26 @@ Versioning and Python's beta-version convention.
 - Protect provider-specific review dates, expiry boundaries, offline readiness,
   and a matching-source DeepSeek consent flow with regression tests. The JSON
   mode and disabled-thinking request behavior already present in b5 is retained.
+- Update the separately audited Hugging Face demo to Gradio 6.32.0 and Pillow
+  13, resolving the vulnerable Pillow dependency constraint. This does not
+  restore the browser UI in the public core package or deploy the demo.
 
 ### Testing and compatibility
 
 - Provide an `omd-engine-pr-wheel` artifact on successful pull-request CI, with
   wheel checksums, source identities, and isolated-install instructions. It is
   a Python CLI candidate, installed separately from the Obsidian plugin.
-- Use this distinct b6 candidate for DeepSeek testing with OMD Home PR #8.
-  Basic Capture remains compatible with public b5. Protocol v1 and the core's
-  dependency-free installation are unchanged; no phone-capture or experimental
-  answer-verifier functionality is included.
+- Use the b6 Release or updated Homebrew formula for Capture and optional
+  DeepSeek with OMD Home 0.2.2 or the 0.2.3 candidate. DeepSeek real-account
+  acceptance was confirmed by the maintainer on 2026-12-03; credentials, model
+  validation and explicit per-request consent remain required.
+- Publish the core wheel and source distribution with SHA-256 checksums and
+  build information. Check `package_version` and `build_revision` after updating;
+  a merged pull request alone does not update an installed executable.
+- Protocol v1 and the core's dependency-free installation are unchanged. OCR,
+  transcription and local models remain optional; no phone-capture,
+  experimental answer-verifier, native app or bundled Python installer is
+  included.
 
 ## 0.3.0b5 - 2026-11-25
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<sub>OMD.EXE // PUBLIC CANDIDATE 0.3.0b6</sub>
+<sub>OMD.EXE // PUBLIC BETA 0.3.0b6</sub>
 
 # OMD.EXE
 
@@ -20,9 +20,9 @@ URLs into traceable Markdown that stays in folders you control.
 
 </div>
 
-**The 0.3.0b6 source candidate adds the tested DeepSeek disclosure fix to the
-public 0.3.0b5 backend for OMD Home, the command line, and MCP.** The browser UI is deferred until its Gradio/Pillow dependencies have a
-compatible, audited installation. OMD Home does not require that browser UI.
+**OMD 0.3.0b6 adds the tested DeepSeek disclosure fix to the backend for
+OMD Home, the command line, and MCP.** The browser UI remains outside this
+public core release. OMD Home does not require that browser UI.
 
 ## How conversion stays recoverable
 
@@ -42,6 +42,7 @@ missing model or failed call leaves the raw Markdown intact.
 
 ```bash
 brew install omd-local/omd/omd
+omd --version
 omd doctor
 omd capabilities --json
 ```
@@ -60,20 +61,19 @@ echo "$(brew --prefix omd-local/omd/omd)/bin/omd"
 ```
 
 Run `omd capabilities --json` with that executable to confirm `package_version`
-is `0.3.0b5` and `protocol_version` is `1`, then refresh Home's backend check.
-Use OMD Home **0.2.2** with this backend for the matched Mac workflow, including
-recognition preferences, review-first enrichment, safe Markdown formatting,
-and cited vault answers. The plugin and backend are installed separately.
+is `0.3.0b6`, `protocol_version` is `1`, and `build_revision` matches the full
+source commit in the [b6 Release's build-info.json](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b6).
+Then return to **Settings > OMD Home > Capture and processing** and run
+**Check again**. The backend supports OMD Home **0.2.2** and the **0.2.3
+candidate**, including recognition preferences, review-first enrichment, safe
+Markdown formatting, and cited vault answers. The plugin is updated separately.
 Full setup: [中文指南](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.md) · [English guide](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.en.md).
 
-The **OMD Home 0.2.3 candidate** supports basic Capture with public **0.3.0b5**.
-Optional **DeepSeek testing requires the 0.3.0b6 engine candidate** from
-[Engine PR #16](https://github.com/omd-local/markdown-everything/pull/16).
-Download its successful CI wheel artifact and follow the
-[isolated candidate install](docs/macos-engine.md#test-the-b6-deepseek-candidate)
-without replacing a working b5 installation. The [macOS CLI connection guide](docs/macos-engine.md)
-also covers automatic discovery and Command Line Tools troubleshooting.
-Homebrew continues to install the public b5 release until a new release is published.
+The [macOS CLI connection guide](docs/macos-engine.md) covers automatic
+discovery, Command Line Tools troubleshooting, and an
+[isolated Release-wheel installation](docs/macos-engine.md#install-the-release-wheel-in-an-isolated-environment)
+for users who manage Python themselves. Use the b6 Release rather than an
+expiring pull-request artifact for normal installation.
 
 The command line can also convert directly or capture into an Obsidian folder:
 
@@ -93,17 +93,15 @@ a server. Large transcription and local-model tools remain optional.
 
 ### Manual install
 
-```bash
-git clone https://github.com/omd-local/markdown-everything.git omd
-cd omd
-pip install -e .
-pip install 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.0.0,<14' yt-dlp
-omd doctor
-```
+Download the wheel, `SHA256SUMS`, and `build-info.json` from the
+[b6 Release](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b6),
+verify them, and install into a new Python environment using the
+[step-by-step guide](docs/macos-engine.md#install-the-release-wheel-in-an-isolated-environment).
+That guide also explains optional document converters and media tools.
 
 The dependency-free core supports Python 3.10 or newer. The optional document
 converters require Python 3.11 or newer for Pillow 13; Homebrew uses Python 3.12.
-A minimal `pip install -e .` registers `omd`
+A minimal wheel installation registers `omd`
 and `omd-mcp` without Python runtime dependencies. Document converters and media
 tools are optional. The `all` extra includes conversion tools, not the deferred
 browser UI; there is no supported `ui` extra in this release.
@@ -126,12 +124,12 @@ conversion still works when Ollama is absent or stopped.
 Hosted AI is optional and requires explicit consent for each request. The
 backend validates provider disclosures before credentials, model checks, or
 provider requests. OpenAI and Anthropic disclosures were reviewed on
-2026-11-02. In the b6 candidate, DeepSeek's independent 2026-11-18 disclosure
+2026-11-02. In b6, DeepSeek's independent 2026-11-18 disclosure
 states that API context caching is enabled by default, unused per-user disk
 cache usually clears within hours to days, and the reviewed sources do not
 publish complete API retention or storage-location rules. OMD does not claim
-zero retention. Public b5 retains its earlier DeepSeek block; install the b6
-candidate to test DeepSeek. See the [official sources and review boundaries](docs/provider-disclosure-maintenance.md).
+zero retention. Upgrade older installations to b6 before using DeepSeek.
+See the [official sources and review boundaries](docs/provider-disclosure-maintenance.md).
 
 `omd capabilities --json` reports current disclosure readiness without reading
 Vault evidence. A missing, expired, or unverified disclosure fails closed with
@@ -291,7 +289,7 @@ folders you intend the client to access.
 | Symptom | What to check |
 |---|---|
 | `markitdown` missing | Reinstall the Homebrew package or install the common document converters shown above. |
-| `omd-ui` reports unavailable | The public beta and b6 candidate ship the core backend. Use OMD Home or the CLI while the browser UI is deferred. |
+| `omd-ui` reports unavailable | The public beta ships the core backend. Use OMD Home or the CLI while the browser UI is deferred. |
 | OCR language unavailable | Install `tesseract-lang`; use `eng` or `chi_sim+eng`. |
 | Local model warning | Start Ollama and run the displayed `ollama pull <model>` command. Raw Markdown is retained. |
 | Web or Reddit HTTP 403 | The source rejected automated access. Save an authorised copy as HTML or PDF and convert the local file. |
