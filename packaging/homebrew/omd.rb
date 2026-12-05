@@ -52,8 +52,8 @@ class Omd < Formula
       In OMD Home settings, set the OMD executable path to:
           #{opt_bin}/omd
 
-      This release defers the browser UI until its Gradio/Pillow dependency
-      compatibility is resolved. omd-ui explains its unavailability; it does
+      This core release excludes the separately maintained browser UI.
+      omd-ui explains its unavailability; it does
       not start a browser server. OMD Home does not require the browser UI.
 
       Verify the command-line and MCP entry points:
