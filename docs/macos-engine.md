@@ -57,9 +57,9 @@ optional converters for users who manage their own environment.
    `capabilities --json`, then check again. An existing custom override remains
    authoritative; clear a stale override to resume automatic discovery.
 4. Open **Capture**, paste `https://example.com`, leave AI options off, and run
-   **Capture**. Open the saved Markdown from the completion result or OMD Inbox;
-   this webpage note is under `Sources/Web/` in your vault. Check it before
-   enabling optional processing.
+   **Capture**. When capture completes, run **OMD Home: Open home** and open the
+   new note in **OMD Inbox**. This webpage note is under `Sources/Web/` in your
+   vault. Check it before enabling optional processing.
 
 OMD Home uses the selected executable directly. Installing the CLI does not
 require enabling the deferred browser UI. OCR, transcription and local models
