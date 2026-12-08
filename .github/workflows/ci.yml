@@ -124,7 +124,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  dependency-audit:
+  dependency-audit-profiles:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -200,3 +200,18 @@ jobs:
           path: dependency-audit-${{ matrix.profile }}.json
           if-no-files-found: warn
           retention-days: 14
+
+  dependency-audit:
+    needs: [dependency-audit-profiles]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all dependency audit profiles
+        env:
+          AUDIT_RESULT: ${{ needs['dependency-audit-profiles'].result }}
+        run: |
+          if [ "$AUDIT_RESULT" != "success" ]; then
+            printf 'Dependency audit profiles did not all pass (%s).\n' "$AUDIT_RESULT" >&2
+            exit 1
+          fi

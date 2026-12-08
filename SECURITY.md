@@ -62,8 +62,10 @@ on known vulnerability findings or dependency-resolution/audit-service errors.
 Only the editable first-party `omd` package is deliberately excluded from the
 third-party advisory lookup; any other skipped dependency fails the coverage
 check. JSON reports are retained in Actions artifacts for 14 days when a report
-was produced. The CI wheel job requires both audit profiles to pass; this is a
-build gate, not an automated publication or marketplace approval.
+was produced. The stable required check **dependency-audit** succeeds only when
+both profile jobs succeed; a failed, cancelled or skipped profile fails that
+check. The CI wheel job requires this aggregate check to pass. This is a build
+gate, not an automated publication or marketplace approval.
 
 These scans do not reproduce every already-installed user environment. They do
 not audit independently installed `mlx-whisper`/`faster-whisper`, Ollama, system

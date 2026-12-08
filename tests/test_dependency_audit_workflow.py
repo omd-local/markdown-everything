@@ -33,12 +33,13 @@ def test_dependency_audits_run_daily_and_on_code_changes():
     assert "  workflow_dispatch:" in workflow
     assert "    branches: [main," in workflow
     assert "github.event_name != 'schedule'" not in _job("dependency-audit")
+    assert "github.event_name != 'schedule'" not in _job("dependency-audit-profiles")
     assert "github.event_name != 'schedule'" in _job("test")
     assert "github.event_name != 'schedule'" in _job("wheel")
 
 
 def test_audit_profiles_cover_homebrew_and_all_declared_conversion_extras():
-    audit = _job("dependency-audit")
+    audit = _job("dependency-audit-profiles")
     assert "fail-fast: false" in audit
     assert "profile: [homebrew, all]" in audit
     assert "matrix.profile == 'homebrew'" in audit
@@ -50,7 +51,7 @@ def test_audit_profiles_cover_homebrew_and_all_declared_conversion_extras():
 
 
 def test_audit_findings_and_incomplete_coverage_cannot_be_silently_accepted():
-    audit = _job("dependency-audit")
+    audit = _job("dependency-audit-profiles")
     assert "python -m pip check" in audit
     assert "python -m pip_audit --local --skip-editable" in audit
     assert "--format json" in audit
@@ -64,7 +65,7 @@ def test_audit_findings_and_incomplete_coverage_cannot_be_silently_accepted():
 
 def test_audit_reports_are_retained_without_granting_write_credentials():
     workflow = WORKFLOW.read_text()
-    audit = _job("dependency-audit")
+    audit = _job("dependency-audit-profiles")
     assert "permissions:\n  contents: read" in workflow
     assert "persist-credentials: false" in audit
     assert "if: always()" in audit
@@ -79,8 +80,44 @@ def test_wheel_build_stays_blocked_until_every_audit_profile_passes():
     assert "needs: [disclosure-review, test, dependency-audit]" in wheel
 
 
+def test_required_dependency_audit_check_keeps_a_stable_name():
+    aggregate = _job("dependency-audit")
+    assert "strategy:" not in aggregate
+    assert "matrix:" not in aggregate
+    assert "name:" not in aggregate.split("    steps:", 1)[0]
+    assert "needs: [dependency-audit-profiles]" in aggregate
+    assert "if: always()" in aggregate
+    assert "continue-on-error" not in aggregate
+    assert "contents: write" not in aggregate
+    assert "needs['dependency-audit-profiles'].result" in aggregate
+
+
+@pytest.mark.parametrize("result,expected_success", [
+    ("success", True),
+    ("failure", False),
+    ("cancelled", False),
+    ("skipped", False),
+    ("", False),
+])
+def test_required_dependency_audit_check_rejects_any_unsuccessful_profile(result, expected_success):
+    aggregate = _job("dependency-audit")
+    step_name = "      - name: Require all dependency audit profiles\n"
+    assert step_name in aggregate
+    source = aggregate.split(step_name, 1)[1].split("        run: |\n", 1)[1]
+    process = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", textwrap.dedent(source)],
+        env={**os.environ, "AUDIT_RESULT": result},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (process.returncode == 0) is expected_success
+    if not expected_success:
+        assert "Dependency audit profiles did not all pass" in process.stderr
+
+
 def _validate_report(tmp_path, dependencies, profile="homebrew"):
-    audit = _job("dependency-audit")
+    audit = _job("dependency-audit-profiles")
     step = audit.split("      - name: Reject incomplete audit coverage\n", 1)[1]
     source = step.split("          python - <<'PY'\n", 1)[1].split("          PY\n", 1)[0]
     report = tmp_path / f"dependency-audit-{profile}.json"
