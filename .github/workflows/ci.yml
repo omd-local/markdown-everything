@@ -6,7 +6,7 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "0 9 * * 1"
+    - cron: "17 9 * * *"
 
 permissions:
   contents: read
@@ -125,19 +125,78 @@ jobs:
           retention-days: 14
 
   dependency-audit:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [homebrew, all]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - name: Audit core and Homebrew conversion dependencies
+      - name: Install audit tooling
         run: |
           python -m pip install --upgrade "pip==26.2.1" setuptools wheel
+      - name: Install Homebrew conversion profile
+        if: matrix.profile == 'homebrew'
+        run: |
           python -m pip install -e ".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2" "pillow>=13.0.0,<14"
+      - name: Install all declared conversion extras
+        if: matrix.profile == 'all'
+        run: python -m pip install -e ".[all,audit]"
+      - name: Check the resolved environment
+        run: |
           python -c 'import importlib.util; assert importlib.util.find_spec("gradio") is None'
           python -m pip check
-          python -m pip_audit --local --progress-spinner off
+      - name: Audit installed Python dependencies
+        run: |
+          python -m pip_audit --local --skip-editable --progress-spinner off --format json --output "dependency-audit-${{ matrix.profile }}.json"
+      - name: Reject incomplete audit coverage
+        env:
+          AUDIT_PROFILE: ${{ matrix.profile }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          profile = os.environ["AUDIT_PROFILE"]
+          report = json.loads(Path(f"dependency-audit-{profile}.json").read_text())
+          dependencies = report["dependencies"]
+          if not isinstance(dependencies, list) or not dependencies:
+              raise RuntimeError("The audit did not report any installed dependencies")
+          skipped = [
+              dependency for dependency in dependencies
+              if "skip_reason" in dependency and not (
+                  dependency.get("name") == "omd"
+                  and dependency["skip_reason"] == "distribution marked as editable"
+              )
+          ]
+          if skipped:
+              print("Dependencies could not be audited:", json.dumps(skipped), file=sys.stderr)
+              sys.exit(1)
+          audited = {
+              dependency["name"] for dependency in dependencies
+              if "version" in dependency and isinstance(dependency.get("vulns"), list)
+          }
+          expected = {"markitdown", "pillow"}
+          if profile == "all":
+              expected.add("yt-dlp")
+          if not expected.issubset(audited):
+              raise RuntimeError(f"The audit omitted expected dependencies: {sorted(expected - audited)}")
+          print(f"Audited {len(audited)} Python dependencies for the {profile} profile")
+          PY
+      - name: Retain dependency audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omd-python-dependency-audit-${{ matrix.profile }}
+          path: dependency-audit-${{ matrix.profile }}.json
+          if-no-files-found: warn
+          retention-days: 14
