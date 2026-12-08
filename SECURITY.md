@@ -47,15 +47,68 @@ private/link-local network ranges at the container or network layer.
 
 ## Maintainer checks
 
-Before a release:
+The engine's [CI workflow](.github/workflows/ci.yml) audits Python dependencies on
+pull requests, pushes to `main` and `codex/**`, manual runs, and daily at
+**09:17 UTC** (scheduled runs can be delayed by GitHub). Its two independent
+profiles cover:
+
+- **Homebrew:** core tooling and the document-conversion dependencies used by the
+  Homebrew formula, including the Pillow 13 security floor.
+- **All:** every declared conversion extra (`markitdown`, `reel`, and `all`),
+  including `yt-dlp` and their transitive Python dependencies.
+
+Each profile resolves a fresh compatible environment, runs `pip check`, and fails
+on known vulnerability findings or dependency-resolution/audit-service errors.
+Only the editable first-party `omd` package is deliberately excluded from the
+third-party advisory lookup; any other skipped dependency fails the coverage
+check. JSON reports are retained in Actions artifacts for 14 days when a report
+was produced. The stable required check **dependency-audit** succeeds only when
+both profile jobs succeed; a failed, cancelled or skipped profile fails that
+check. The CI wheel job requires this aggregate check to pass. This is a build
+gate, not an automated publication or marketplace approval.
+
+These scans do not reproduce every already-installed user environment. They do
+not audit independently installed `mlx-whisper`/`faster-whisper`, Ollama, system
+CLIs such as ffmpeg or Tesseract, or model weights, and they do not download
+models. The deferred browser UI is excluded from the core package and audited
+separately by [its existing workflow](.github/workflows/deferred-ui-audit.yml).
+
+Before a release, run tests and compile checks:
 
 ```bash
 python -m pytest -q
 python -m compileall -q -x '(^|/)\._' omd tests
-python -m pip install -e '.[ui,audit]'
-python -m pip check
-python -m pip_audit --local --progress-spinner off
 ```
+
+To reproduce dependency auditing, use a clean virtual environment for **each**
+profile; do not install these checks into an existing user environment. Upgrade
+the tooling in each environment:
+
+```bash
+python -m pip install --upgrade 'pip==26.2.1' setuptools wheel
+```
+
+For the Homebrew profile:
+
+```bash
+python -m pip install -e '.[audit]' 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.0.0,<14'
+python -m pip check
+python -m pip_audit --local --skip-editable --progress-spinner off --format json --output dependency-audit-homebrew.json
+```
+
+For all declared conversion extras:
+
+```bash
+python -m pip install -e '.[all,audit]'
+python -m pip check
+python -m pip_audit --local --skip-editable --progress-spinner off --format json --output dependency-audit-all.json
+```
+
+Inspect the JSON reports for `skip_reason` entries as well as findings; the only
+expected skip is `omd` with reason `distribution marked as editable`. The CI
+coverage check also requires `markitdown` and `pillow`, plus `yt-dlp` in the
+`all` profile. Green checks describe the advisory database at the time of that
+run; later disclosures can make the next scheduled run fail.
 
 Agentic penetration tests such as Strix must use an explicitly authorised
 target, telemetry disabled for private work, and a sanitized source snapshot
