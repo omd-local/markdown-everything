@@ -1121,13 +1121,21 @@ def _catalog_metadata(text: str, path: Path) -> tuple[str, tuple[str, ...], tupl
     return title, aliases, tags
 
 
+def _frontmatter_end(lines: list[str]) -> int | None:
+    # Home preserves a UTF-8 BOM and accepts either YAML closing marker.
+    # Indented dots can occur inside a YAML block scalar.
+    if not lines or lines[0].removeprefix("\ufeff").strip() != "---":
+        return None
+    return next(
+        (i for i, line in enumerate(lines[1:], 1) if line.rstrip() in {"---", "..."}),
+        None,
+    )
+
+
 def _simple_frontmatter(text: str) -> dict[str, tuple[str, ...]]:
     lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    try:
-        end = next(index for index, line in enumerate(lines[1:], 1) if line.strip() == "---")
-    except StopIteration:
+    end = _frontmatter_end(lines)
+    if end is None:
         return {}
     result: dict[str, list[str]] = {}
     active: str | None = None
@@ -1154,12 +1162,8 @@ def _simple_frontmatter(text: str) -> dict[str, tuple[str, ...]]:
 
 def _frontmatter_body(text: str) -> str:
     lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return text
-    for index, line in enumerate(lines[1:], 1):
-        if line.strip() == "---":
-            return "".join(lines[index + 1 :])
-    return text
+    end = _frontmatter_end(lines)
+    return text.removeprefix("\ufeff") if end is None else "".join(lines[end + 1 :])
 
 
 def _yaml_list(value: str) -> list[str]:
@@ -1409,11 +1413,20 @@ def _answer_candidates_for_note(
     has_subheading = any(level > 1 for _line, level, _heading in headings)
     for index, (line_number, level, heading) in enumerate(headings):
         if level == 1 and has_subheading:
-            continue
-        own_end = _heading_section_end(headings, index, len(lines))
-        context_index = _answer_context_heading_index(headings, index)
-        context_line, _context_level, context_heading = headings[context_index]
-        context_end = _heading_section_end(headings, context_index, len(lines))
+            # Keep an introduction when a user appends an annotation section.
+            # Its evidence must end before the first child heading.
+            own_end = context_end = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
+            if not _clean_answer_markdown(lines[line_number + 1:own_end]):
+                continue
+            context_line, context_heading = line_number, heading
+        else:
+            own_end = _heading_section_end(headings, index, len(lines))
+            context_index = _answer_context_heading_index(headings, index)
+            # A skipped heading level must not fold the note into its introduction.
+            if headings[context_index][1] == 1 and level > 1:
+                context_index = index
+            context_line, _context_level, context_heading = headings[context_index]
+            context_end = _heading_section_end(headings, context_index, len(lines))
         ranking_lines = lines[line_number:own_end]
         if _mostly_navigation(ranking_lines):
             continue
