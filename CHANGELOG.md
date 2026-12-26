@@ -3,6 +3,14 @@
 All notable changes are documented here. Version numbers follow Semantic
 Versioning and Python's beta-version convention.
 
+## 0.3.0b7 - Unreleased
+
+- Ask keeps distinct excerpts and later edits from the same web page. Exact
+  duplicate passages from that page share a slot. Each cited note keeps its
+  own path, with a local group number for clients that count original sources.
+- Find exact Chinese phrases within longer sentences using keyword retrieval.
+  No model, index migration, or changes to saved notes are required.
+
 ## 0.3.0b6 - 2026-12-05
 
 ### Fixed
