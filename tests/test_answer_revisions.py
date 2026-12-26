@@ -95,3 +95,47 @@ def test_exact_chinese_cue_inside_a_recaptured_sentence(tmp_path):
     assert [b.path for b in ctx.blocks] == ["B.md"]
     assert "改到北门" in ctx.blocks[0].text
     assert not retrieval.build_answer_context(tmp_path, "南门").blocks
+
+
+@pytest.mark.parametrize("bom", ["", "\ufeff"])
+@pytest.mark.parametrize("closing", ["---", "..."])
+def test_review_metadata_is_not_an_excerpt(tmp_path, bom, closing):
+    body = "# Workshop\n\nEastpier is open.\n\n---\n\nMy own annotation.\n"
+    for name, status in [("A", "inbox"), ("B", "reviewed")]:
+        path = tmp_path / (name + ".md")
+        text = f"{bom}---\ntitle: Field guide\nomd_home_status: {status}\n{closing}\n{body}"
+        path.write_text(text, encoding="utf-8")
+        write_manifest_for_output(path, source="https://example.invalid/guide", backend="synthetic", untrusted=True)
+        assert retrieval._frontmatter_body(text) == body
+        assert retrieval._simple_frontmatter(text)["title"] == ("Field guide",)
+    ctx = retrieval.build_answer_context(tmp_path, "Eastpier")
+    assert len(ctx.hits) == 1
+    assert not retrieval.build_answer_context(tmp_path, "reviewed").blocks
+    assert retrieval.build_answer_context(tmp_path, "annotation").blocks
+
+
+def test_indented_dots_and_unclosed_headers_do_not_truncate_text():
+    text = "\ufeff---\nlabel: |\n  ...\ntitle: Field guide\n"
+    assert retrieval._frontmatter_body(text) == text.removeprefix("\ufeff")
+    assert not retrieval._simple_frontmatter(text)
+    closed = text + "...\nReal notes.\n"
+    assert retrieval._frontmatter_body(closed) == "Real notes.\n"
+    assert retrieval._simple_frontmatter(closed)["title"] == ("Field guide",)
+
+
+@pytest.mark.parametrize("depth", ["##", "###"])
+def test_annotation_heading_does_not_hide_or_merge_the_introduction(tmp_path, depth):
+    _save(tmp_path, "B.md", f"Eastjetty opens at 08:30.\n\n{depth} 我的批注\n\nIrisbadge 尚未确认。")
+    for cue, excluded in [("Eastjetty", "Irisbadge"), ("Irisbadge", "Eastjetty")]:
+        ctx = retrieval.build_answer_context(tmp_path, cue)
+        assert len(ctx.blocks) == 1
+        assert cue in ctx.blocks[0].text and excluded not in ctx.blocks[0].text
+    combined = retrieval.build_answer_context(tmp_path, "Eastjetty Irisbadge")
+    assert len(combined.blocks) == 2
+    assert len({b.source_group for b in combined.blocks}) == 1
+
+
+def test_first_review_of_a_bom_note_preserves_its_effective_body():
+    body = "# Harbour\n\nOriginal excerpt.\n"
+    reviewed = "\ufeff---\nomd_home_status: inbox\n---\n" + body
+    assert retrieval._frontmatter_body("\ufeff" + body) == retrieval._frontmatter_body(reviewed) == body
