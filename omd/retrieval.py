@@ -100,6 +100,8 @@ class EvidenceBlock:
     kind: str
     score: float
     text: str
+    # Request-local, never a URL, manifest ID or stable identifier.
+    source_group: str = ""
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,7 @@ class _AnswerNote:
     has_outline: bool
     has_mistake_outline: bool
     has_numbered_outline: bool
+    origin: str | None = None
 
 
 @dataclass(frozen=True)
@@ -873,7 +876,8 @@ def build_answer_context(
             retrieval_mode=retrieval_mode,
             warnings=warnings,
         )
-    recalled = _dedupe_ranked_answer_candidates(ranked)[:candidate_limit]
+    origins = {item.note.path: item.note.origin for item in recalled_notes if item.note.origin}
+    recalled = _dedupe_ranked_answer_candidates(ranked, origins)[:candidate_limit]
     maximum_coverage = max(_effective_match_count(item) for item in recalled)
     minimum_coverage = maximum_coverage if len(terms) <= 2 else max(1, (maximum_coverage + 1) // 2)
     selection_pool = [
@@ -900,12 +904,12 @@ def build_answer_context(
     ]
     if multi_source_intent:
         preferred_kind = "overview" if comparison_intent else "outline" if list_intent else None
-        seeded = _seed_multi_source_candidates(recalled, preferred_kind=preferred_kind)
+        seeded = _seed_multi_source_candidates(recalled, origins, preferred_kind=preferred_kind)
         if seeded:
             seeded_keys = {item.candidate.key for item in seeded}
             supplemental_kind = "digest" if summary_intent else None
             supplemental = (
-                _seed_multi_source_candidates(recalled, preferred_kind=supplemental_kind)
+                _seed_multi_source_candidates(recalled, origins, preferred_kind=supplemental_kind)
                 if supplemental_kind is not None and preferred_kind != supplemental_kind
                 else []
             )
@@ -934,6 +938,7 @@ def build_answer_context(
         source_limit=min(hit_limit, 2) if two_source_intent else hit_limit,
         max_context_chars=max_context_chars,
         diversify_sources=multi_source_intent and not summary_intent,
+        origins=origins,
     )
     return AnswerContext(
         hits=_answer_hits(blocks),
@@ -1293,12 +1298,18 @@ def _answer_token(raw: str) -> str:
     return token
 
 
-def _answer_tokens(text: str) -> list[str]:
-    return [
+def _answer_tokens(text: str, terms: list[str]) -> list[str]:
+    tokens = [
         _answer_token(raw)
         for raw in re.findall(r"[A-Za-z0-9\u3400-\u9fff]+", text)
         if raw
     ]
+    # A literal Chinese cue can occur inside a longer, unsegmented sentence.
+    # Require the whole cue. Matching isolated characters would over-recall.
+    for term in terms:
+        if not term.isascii() and len(term) >= 2 and term in text and term not in tokens:
+            tokens.append(term)
+    return tokens
 
 
 def _answer_query_phrases(terms: list[str]) -> tuple[tuple[str, ...], ...]:
@@ -1494,17 +1505,20 @@ def _recall_answer_notes(
     semantic_config: SemanticRecallConfig | None,
 ) -> tuple[list[_ScoredAnswerNote], str, tuple[str, ...]]:
     notes: list[_AnswerNote] = []
-    seen_notes: set[str] = set()
+    # A source can have several captures and a file can outlive its manifest.
+    # Only coalesce identical ranking inputs here, before computing frequencies.
+    seen_notes: set[tuple[str | None, str, str]] = set()
     for path in _markdown_paths(vault):
         text = _read_note(path)
-        identity = _manifest_source_id(path) or _content_identity(text)
-        if identity in seen_notes:
-            continue
-        seen_notes.add(identity)
+        origin = _manifest_source_id(path)
         body = _frontmatter_body(text)
         frontmatter = _simple_frontmatter(text)
         title_values = frontmatter.get("title", ())
         title = title_values[0] if title_values else _title(body, path)
+        identity = (origin, title, _content_identity(body)) if origin else (None, "", _content_identity(text))
+        if identity in seen_notes:
+            continue
+        seen_notes.add(identity)
         headings = tuple(_markdown_headings(body))
         outline_headings = tuple(heading for heading in headings if _ENUMERATED_HEADING.match(heading))
         has_mistake_outline = len(outline_headings) >= 2 and all(
@@ -1512,6 +1526,7 @@ def _recall_answer_notes(
         )
         notes.append(
             _AnswerNote(
+                origin=origin,
                 path=path.relative_to(vault).as_posix(),
                 title=title,
                 body=body,
@@ -1642,7 +1657,7 @@ def _rank_answer_candidates(
 ) -> list[_ScoredAnswerCandidate]:
     if not candidates:
         return []
-    token_lists = [_answer_tokens(candidate.ranking_text) for candidate in candidates]
+    token_lists = [_answer_tokens(candidate.ranking_text, terms) for candidate in candidates]
     document_frequencies = Counter(
         term
         for tokens in token_lists
@@ -1661,8 +1676,8 @@ def _rank_answer_candidates(
             document_count=len(candidates),
             average_length=average_length,
         )
-        title_tokens = _answer_tokens(candidate.title)
-        heading_tokens = _answer_tokens(candidate.heading)
+        title_tokens = _answer_tokens(candidate.title, terms)
+        heading_tokens = _answer_tokens(candidate.heading, terms)
         title_terms = set(title_tokens)
         heading_terms = set(heading_tokens)
         matched_terms = sum(
@@ -1736,7 +1751,7 @@ def _rank_answer_notes(
     if not notes:
         return []
     token_lists = [
-        _answer_tokens("\n".join((note.title, *note.headings, note.body)))
+        _answer_tokens("\n".join((note.title, *note.headings, note.body)), terms)
         for note in notes
     ]
     document_frequencies = Counter(
@@ -1757,8 +1772,8 @@ def _rank_answer_notes(
             document_count=len(notes),
             average_length=average_length,
         )
-        title_tokens = _answer_tokens(note.title)
-        heading_tokens = _answer_tokens("\n".join(note.headings))
+        title_tokens = _answer_tokens(note.title, terms)
+        heading_tokens = _answer_tokens("\n".join(note.headings), terms)
         title_terms = set(title_tokens)
         headings_terms = set(heading_tokens)
         matched_terms = sum(
@@ -1884,16 +1899,19 @@ def _contains_token_phrase(tokens: list[str], phrase: tuple[str, ...]) -> bool:
 
 def _seed_multi_source_candidates(
     recalled: list[_ScoredAnswerCandidate],
+    origins: dict[str, str],
     *,
     preferred_kind: str | None,
 ) -> list[_ScoredAnswerCandidate]:
-    source_paths: list[str] = []
-    for item in recalled:
-        path = item.candidate.path
-        if path not in source_paths:
-            source_paths.append(path)
-        if len(source_paths) == 2:
-            break
+    # Give a second original source priority, retaining distinct captures
+    # from one source when there is no independent alternative.
+    paths = list(dict.fromkeys(item.candidate.path for item in recalled))
+    source_paths = paths[:2]
+    if len(paths) > 2 and paths[0] in origins:
+        for path in paths[1:]:
+            if origins.get(path) != origins[paths[0]]:
+                source_paths[1] = path
+                break
     seeded: list[_ScoredAnswerCandidate] = []
     for path in source_paths:
         source_items = [item for item in recalled if item.candidate.path == path]
@@ -1923,11 +1941,13 @@ def _select_answer_blocks(
     source_limit: int,
     max_context_chars: int,
     diversify_sources: bool,
+    origins: dict[str, str],
 ) -> list[EvidenceBlock]:
     selected: list[EvidenceBlock] = []
     selected_keys: set[str] = set()
     source_counts: Counter[str] = Counter()
     source_paths: set[str] = set()
+    groups: dict[str, str] = {}
     used_chars = 0
     per_source_limits = (1, 2, 4, block_limit) if diversify_sources else (block_limit,)
     for per_source_limit in per_source_limits:
@@ -1948,8 +1968,11 @@ def _select_answer_blocks(
             )
             if not text:
                 continue
+            origin = origins.get(candidate.path)
+            group = groups.setdefault(origin, f"g{len(groups) + 1}") if origin else ""
             selected.append(
                 EvidenceBlock(
+                    source_group=group,
                     path=candidate.path,
                     title=candidate.title,
                     heading=candidate.heading,
@@ -1967,14 +1990,22 @@ def _select_answer_blocks(
 
 def _dedupe_ranked_answer_candidates(
     ranked: list[_ScoredAnswerCandidate],
+    origins: dict[str, str],
 ) -> list[_ScoredAnswerCandidate]:
     deduped: list[_ScoredAnswerCandidate] = []
     seen_keys: set[str] = set()
+    seen_passages: set[tuple[str, str]] = set()
     for item in ranked:
-        key = item.candidate.key
-        if key in seen_keys:
+        candidate = item.candidate
+        if candidate.key in seen_keys:
             continue
-        seen_keys.add(key)
+        origin = origins.get(candidate.path)
+        if origin:
+            passage = (origin, candidate.evidence_text)
+            if passage in seen_passages:
+                continue
+            seen_passages.add(passage)
+        seen_keys.add(candidate.key)
         deduped.append(item)
     return deduped
 
