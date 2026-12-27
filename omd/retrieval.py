@@ -1388,13 +1388,12 @@ def _answer_candidates_for_note(
 ) -> list[_AnswerCandidate]:
     lines = body.splitlines()
     headings = _markdown_heading_positions(lines)
-    if not headings:
-        if _mostly_navigation(lines):
-            return []
-        text = _clean_answer_markdown(lines)
-        if not text:
-            return []
-        return [
+    candidates: list[_AnswerCandidate] = []
+    # Adding a heading to a plain note must not hide its original paragraph.
+    # Stop at the first heading so the opening and an annotation stay separate.
+    opening = lines[:headings[0][0]] if headings else lines
+    if opening and not _mostly_navigation(opening) and (text := _clean_answer_markdown(opening)):
+        candidates.append(
             _AnswerCandidate(
                 path=path,
                 title=title,
@@ -1407,9 +1406,10 @@ def _answer_candidates_for_note(
                 preference_bonus=preference_bonus,
                 semantic_bonus=semantic_bonus if semantic_bonus >= _SEMANTIC_SECTION_THRESHOLD else 0.0,
             )
-        ]
+        )
+    if not headings:
+        return candidates
 
-    candidates: list[_AnswerCandidate] = []
     has_subheading = any(level > 1 for _line, level, _heading in headings)
     for index, (line_number, level, heading) in enumerate(headings):
         if level == 1 and has_subheading:
