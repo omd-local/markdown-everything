@@ -139,3 +139,26 @@ def test_first_review_of_a_bom_note_preserves_its_effective_body():
     body = "# Harbour\n\nOriginal excerpt.\n"
     reviewed = "\ufeff---\nomd_home_status: inbox\n---\n" + body
     assert retrieval._frontmatter_body("\ufeff" + body) == retrieval._frontmatter_body(reviewed) == body
+
+
+@pytest.mark.parametrize("prefix", ["", "---\ntitle: Dock\n---\n", "# Dock\n"])
+@pytest.mark.parametrize("depth", ["##", "###"])
+def test_appending_an_annotation_keeps_the_opening_paragraph_searchable(tmp_path, prefix, depth):
+    note = tmp_path / "Report.md"
+    original = prefix + "Orangestar meets at 08:30. 入口改到北门。\n"
+    note.write_text(original, encoding="utf-8")
+    write_manifest_for_output(
+        note, source="https://example.invalid/dock", backend="synthetic", untrusted=True
+    )
+    before = retrieval.build_answer_context(tmp_path, "Orangestar")
+    assert len(before.blocks) == 1 and "08:30" in before.blocks[0].text
+
+    edited = original + f"\n{depth} My annotation\n\nGreenleafbus prefers 18:00.\n"
+    note.write_text(edited, encoding="utf-8")
+    for cue in ("Orangestar", "北门"):
+        result = retrieval.build_answer_context(tmp_path, cue)
+        assert [b.text for b in result.blocks] == [before.blocks[0].text]
+    annotation = retrieval.build_answer_context(tmp_path, "Greenleafbus")
+    assert len(annotation.blocks) == 1
+    assert "18:00" in annotation.blocks[0].text and "08:30" not in annotation.blocks[0].text
+    assert note.read_text(encoding="utf-8") == edited
