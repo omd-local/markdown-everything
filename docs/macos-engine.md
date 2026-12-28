@@ -112,13 +112,18 @@ or document converters. Run its `omd doctor`; for common PDF/Office/web
 conversion, install converters into the same environment:
 
 ```bash
-"$HOME/.local/share/omd/b6/bin/python" -m pip install 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.0.0,<14'
+"$HOME/.local/share/omd/b6/bin/python" -m pip install 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.1.0,<14'
 "$HOME/.local/share/omd/b6/bin/omd" doctor
 ```
 
-These converters require Python 3.11+. Install only the optional tools your
-sources require; the [README](../README.md#optional-transcription-and-ocr)
-describes OCR, media and transcription tools. Do not use `sudo pip`.
+These converters require Python 3.11+ and Pillow 13.1.0 or later in the 13.x
+series. If pip cannot find a matching release, wait for a compatible build.
+Keep the version requirement in place because earlier versions are affected by
+[CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9).
+
+Install only the optional tools your sources require. The
+[README](../README.md#optional-transcription-and-ocr) describes OCR, media
+and transcription tools. Do not use `sudo pip`.
 
 ## Enable DeepSeek only when needed
 

@@ -46,16 +46,39 @@ jobs:
           python -m pip install --upgrade "pip==26.2.1" setuptools wheel
           python -m pip install -e ".[test]"
           python -m pip check
-      - name: Install optional image metadata support
-        if: matrix.python-version != '3.10'
-        run: python -m pip install "pillow>=13.0.0,<14"
       - name: Run tests
         run: python -m pytest -q
       - name: Compile Python sources
         run: python -m compileall -q -x '(^|/)\._' omd tests
 
+  # Keep core tests independent of the package index for optional converters.
+  # The wheel still requires the full suite with Pillow on every supported Python.
+  test-pillow:
+    needs: dependency-audit
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install test environment with image metadata support
+        run: |
+          python -m pip install --upgrade "pip==26.2.1" setuptools wheel
+          python -m pip install -e ".[test]" "pillow>=13.1.0,<14"
+          python -m pip check
+          python -c "from PIL import Image"
+      - name: Run tests with Pillow
+        run: python -m pytest -q
+
   wheel:
-    needs: [disclosure-review, test, dependency-audit]
+    needs: [disclosure-review, test, dependency-audit, test-pillow]
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -141,11 +164,11 @@ jobs:
           cache: pip
       - name: Install audit tooling
         run: |
-          python -m pip install --upgrade "pip==26.2.1" setuptools wheel
+          python -m pip install --upgrade "pip==26.2.1" setuptools wheel packaging
       - name: Install Homebrew conversion profile
         if: matrix.profile == 'homebrew'
         run: |
-          python -m pip install -e ".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2" "pillow>=13.0.0,<14"
+          python -m pip install -e ".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2" "pillow>=13.1.0,<14"
       - name: Install all declared conversion extras
         if: matrix.profile == 'all'
         run: python -m pip install -e ".[all,audit]"
@@ -165,6 +188,7 @@ jobs:
           import os
           from pathlib import Path
           import sys
+          from packaging.specifiers import SpecifierSet
 
           profile = os.environ["AUDIT_PROFILE"]
           report = json.loads(Path(f"dependency-audit-{profile}.json").read_text())
@@ -190,6 +214,10 @@ jobs:
               expected.add("yt-dlp")
           if not expected.issubset(audited):
               raise RuntimeError(f"The audit omitted expected dependencies: {sorted(expected - audited)}")
+          allowed = SpecifierSet(">=13.1.0,<14", prereleases=False)
+          for dependency in dependencies:
+              if dependency["name"] == "pillow" and dependency["version"] not in allowed:
+                  raise RuntimeError(f"Unsupported Pillow version: {dependency['version']}")
           print(f"Audited {len(audited)} Python dependencies for the {profile} profile")
           PY
       - name: Retain dependency audit report

@@ -11,7 +11,7 @@ def test_homebrew_formula_resolves_only_core_document_dependencies():
 
     assert '"#{buildpath}[ui]"' not in formula
     assert '"markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in formula
-    assert '"pillow>=13.0.0,<14"' in formula
+    assert '"pillow>=13.1.0,<14"' in formula
     assert '"--python=#{venv.root}/bin/python"' in formula
     assert '"install", "--no-compile", *runtime_packages' in formula
     assert '"#{buildpath}[all]"' not in formula
@@ -30,7 +30,9 @@ def test_homebrew_formula_checks_ui_is_deferred_without_gradio():
     formula = FORMULA.read_text(encoding="utf-8")
 
     assert "importlib.util.find_spec('gradio') is None" in formula
-    assert "from PIL import __version__; assert __version__.startswith('13.')" in formula
+    assert 'venv.pip_install ["setuptools>=68", "wheel", "packaging"]' in formula
+    assert "from PIL import __version__" in formula
+    assert 'if __version__ not in SpecifierSet(">=13.1.0,<14", prereleases=False)' in formula
     assert 'shell_output("#{bin}/omd-ui --help")' in formula
     assert 'shell_output("#{bin}/omd-ui 2>&1", 2)' in formula
     assert "from omd.ui import build_app" not in formula

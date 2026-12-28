@@ -36,7 +36,7 @@ def test_distribution_extras_do_not_install_deferred_ui_dependencies():
         )
     for extra in ("markitdown", "all"):
         assert [req for req in requirements[extra] if req.startswith("pillow")] == [
-            "pillow>=13.0.0,<14"
+            "pillow>=13.1.0,<14"
         ]
     assert 'dependencies = []' in metadata
 

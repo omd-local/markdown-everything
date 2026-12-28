@@ -71,7 +71,7 @@ jobs:
       - name: Install PyInstaller + bundled CLI deps
         run: |
           python3 -m pip install --upgrade "pip==26.1.2"
-          python3 -m pip install pyinstaller mlx-whisper "markitdown[all]>=0.1.5" yt-dlp
+          python3 -m pip install pyinstaller mlx-whisper "markitdown[all]>=0.1.6,<0.2" "pillow>=13.1.0,<14" yt-dlp
 
       - name: Build omd CLI as single binary via PyInstaller
         working-directory: vendored/omd-cli

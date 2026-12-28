@@ -944,7 +944,7 @@ def route_markitdown(target: str, output: Path | None) -> int:
         _events.fatal(
             "tool_missing",
             "`markitdown` not on PATH. Setup: conda activate markitdown OR "
-            "pip install 'markitdown[all]'",
+            "python -m pip install 'markitdown[all]>=0.1.6,<0.2' 'pillow>=13.1.0,<14'",
         )
     is_url = target.startswith(("http://", "https://"))
     started = time.monotonic()

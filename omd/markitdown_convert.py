@@ -13,7 +13,7 @@ Two modes:
 Setup (conda env):
     conda create -n markitdown python=3.12 -y
     conda activate markitdown
-    pip install 'markitdown[all]==0.1.5'
+    python -m pip install 'markitdown[all]>=0.1.6,<0.2' 'pillow>=13.1.0,<14'
     pip install markitdown-ocr openai            # only needed for --ocr
 
 Vision backend defaults to local Ollama (http://localhost:11434/v1, model gemma3:4b).
@@ -37,7 +37,7 @@ def run_cli(input_path: str, output: str | None, extension: str | None) -> int:
     if not bin_path:
         print(
             "error: `markitdown` not on PATH. Install: "
-            "conda activate markitdown && pip install 'markitdown[all]==0.1.5'",
+            "conda activate markitdown && python -m pip install 'markitdown[all]>=0.1.6,<0.2' 'pillow>=13.1.0,<14'",
             file=sys.stderr,
         )
         return 127
@@ -70,7 +70,11 @@ def run_ocr(
     try:
         from markitdown import MarkItDown
     except ImportError:
-        print("error: `markitdown` not importable. pip install 'markitdown[all]'", file=sys.stderr)
+        print(
+            "error: `markitdown` not importable. "
+            "python -m pip install 'markitdown[all]>=0.1.6,<0.2' 'pillow>=13.1.0,<14'",
+            file=sys.stderr,
+        )
         return 127
     try:
         from openai import OpenAI
