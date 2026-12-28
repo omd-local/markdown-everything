@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omd"
-version = "0.3.0b6"
+version = "0.3.0b7"
 description = "Local AI context inbox: turn files, web pages, screenshots, audio, and folders into traceable Markdown for vaults and agents."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -36,7 +36,7 @@ dependencies = []
 # sensitive.
 # Conversion extras require Python 3.11+ because their Pillow dependency must
 # include the current security fixes. The dependency-free core supports 3.10+.
-markitdown = ["markitdown[all]>=0.1.6,<0.2", "pillow>=13.0.0,<14"]
+markitdown = ["markitdown[all]>=0.1.6,<0.2", "pillow>=13.1.0,<14"]
 # yt-dlp is the easiest Python dep for non-Douyin reels.
 reel = ["yt-dlp>=2024.10.0"]
 # The browser UI is deferred for this core backend release. Do not restore its
@@ -49,7 +49,7 @@ audit = ["pip-audit>=2.10.0"]
 # Browser UI dependencies are intentionally excluded.
 all = [
     "markitdown[all]>=0.1.6,<0.2",
-    "pillow>=13.0.0,<14",
+    "pillow>=13.1.0,<14",
     "yt-dlp>=2024.10.0",
 ]
 

@@ -136,9 +136,9 @@ For a machine without an existing installation, use
 version and tagged public commit, and run the installed command outside the
 source tree. `brew test` checks package version, protocol v1, enrich-note schema v1,
 persistent release identity, disclosure schema v1, MCP shutdown, and local HTML
-and PDF conversion. It also checks that Gradio is absent, Pillow is version 13,
-and `omd-ui` explains its unavailability. No Hosted AI answer request or Vault
-content is involved.
+and PDF conversion. The candidate formula also checks that
+Gradio is absent, Pillow satisfies `>=13.1.0,<14`, and `omd-ui` explains its
+unavailability. These checks use no Hosted AI requests or vault content.
 
 Run the dependency audit against a fresh environment with the exact runtime
 packages from the formula, including common document extras and the Pillow

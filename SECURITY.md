@@ -53,9 +53,15 @@ pull requests, pushes to `main` and `codex/**`, manual runs, and daily at
 profiles cover:
 
 - **Homebrew:** core tooling and the document-conversion dependencies used by the
-  Homebrew formula, including the Pillow 13 security floor.
+  Homebrew formula, including the Pillow 13.1.0 security floor.
 - **All:** every declared conversion extra (`markitdown`, `reel`, and `all`),
   including `yt-dlp` and their transitive Python dependencies.
+
+Pillow through 13.0.0 is affected by
+[CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9).
+If the package index has no compatible release, document extras and the
+release build must stay blocked. Once a fixed release is available, rerun the
+failed PR jobs and check both reports. Scheduled checks run on the default branch.
 
 Each profile resolves a fresh compatible environment, runs `pip check`, and fails
 on known vulnerability findings or dependency-resolution/audit-service errors.
@@ -64,8 +70,10 @@ third-party advisory lookup; any other skipped dependency fails the coverage
 check. JSON reports are retained in Actions artifacts for 14 days when a report
 was produced. The stable required check **dependency-audit** succeeds only when
 both profile jobs succeed; a failed, cancelled or skipped profile fails that
-check. The CI wheel job requires this aggregate check to pass. This is a build
-gate, not an automated publication or marketplace approval.
+check. Core tests run independently on Python 3.10–3.13. After both audits
+pass, the full suite runs again with Pillow on Python 3.11–3.13. The wheel
+requires both test matrices and the aggregate audit. Publishing and community
+review remain separate steps.
 
 These scans do not reproduce every already-installed user environment. They do
 not audit independently installed `mlx-whisper`/`faster-whisper`, Ollama, system
@@ -85,13 +93,13 @@ profile; do not install these checks into an existing user environment. Upgrade
 the tooling in each environment:
 
 ```bash
-python -m pip install --upgrade 'pip==26.2.1' setuptools wheel
+python -m pip install --upgrade 'pip==26.2.1' setuptools wheel packaging
 ```
 
 For the Homebrew profile:
 
 ```bash
-python -m pip install -e '.[audit]' 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.0.0,<14'
+python -m pip install -e '.[audit]' 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.1.0,<14'
 python -m pip check
 python -m pip_audit --local --skip-editable --progress-spinner off --format json --output dependency-audit-homebrew.json
 ```

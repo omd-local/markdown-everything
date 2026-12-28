@@ -44,7 +44,7 @@ def test_audit_profiles_cover_homebrew_and_all_declared_conversion_extras():
     assert "profile: [homebrew, all]" in audit
     assert "matrix.profile == 'homebrew'" in audit
     assert '".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in audit
-    assert '"pillow>=13.0.0,<14"' in audit
+    assert '"pillow>=13.1.0,<14"' in audit
     assert "matrix.profile == 'all'" in audit
     assert '".[all,audit]"' in audit
     assert 'find_spec("gradio") is None' in audit
@@ -77,7 +77,17 @@ def test_audit_reports_are_retained_without_granting_write_credentials():
 
 def test_wheel_build_stays_blocked_until_every_audit_profile_passes():
     wheel = _job("wheel")
-    assert "needs: [disclosure-review, test, dependency-audit]" in wheel
+    assert "needs: [disclosure-review, test, dependency-audit, test-pillow]" in wheel
+
+
+def test_pillow_tests_require_audited_dependencies_and_real_image_support():
+    job = _job("test-pillow")
+    assert "needs: dependency-audit" in job
+    assert 'python-version: ["3.11", "3.12", "3.13"]' in job
+    assert '"pillow>=13.1.0,<14"' in job
+    assert "from PIL import Image" in job
+    assert "python -m pytest -q" in job
+    assert "continue-on-error" not in job
 
 
 def test_required_dependency_audit_check_keeps_a_stable_name():
@@ -133,7 +143,7 @@ def _validate_report(tmp_path, dependencies, profile="homebrew"):
 
 
 def _audited(*names):
-    return [{"name": name, "version": "13.0.0", "vulns": []} for name in names]
+    return [{"name": name, "version": "13.1.0", "vulns": []} for name in names]
 
 
 def test_coverage_check_accepts_only_the_deliberate_first_party_skip(tmp_path):
@@ -169,3 +179,13 @@ def test_coverage_check_rejects_empty_or_incomplete_profiles(tmp_path, dependenc
 def test_all_profile_requires_the_video_downloader_in_the_audit(tmp_path):
     result = _validate_report(tmp_path, _audited("markitdown", "pillow", "yt-dlp"), "all")
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("profile", ["homebrew", "all"])
+@pytest.mark.parametrize("version", ["12.3.0", "13.0.0", "13.1.0rc1", "13.2.0rc1", "14.0.0"])
+def test_coverage_rejects_out_of_policy_pillow_even_without_findings(tmp_path, profile, version):
+    dependencies = _audited("markitdown", "pillow", "yt-dlp")
+    dependencies[1]["version"] = version
+    result = _validate_report(tmp_path, dependencies, profile)
+    assert result.returncode != 0
+    assert "Unsupported Pillow version" in result.stderr

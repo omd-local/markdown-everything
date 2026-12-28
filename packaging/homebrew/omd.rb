@@ -28,14 +28,14 @@ class Omd < Formula
 
     # Core OMD has no Python dependencies, so Homebrew's no-deps helper is safe
     # here and links the three public commands into bin.
-    venv.pip_install ["setuptools>=68", "wheel"]
+    venv.pip_install ["setuptools>=68", "wheel", "packaging"]
     venv.pip_install_and_link buildpath
 
     # Virtualenv#pip_install deliberately uses --no-deps. Runtime extras need
     # normal pip resolution or document converters install without dependencies.
     runtime_packages = [
       "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2",
-      "pillow>=13.0.0,<14",
+      "pillow>=13.1.0,<14",
     ]
     python = formula_opt_bin("python@3.12")/"python3.12"
     system python, "-m", "pip", "--python=#{venv.root}/bin/python",
@@ -100,8 +100,12 @@ class Omd < Formula
     # Browser UI dependencies are deliberately absent from this core release.
     system libexec/"bin/python", "-c",
            "import importlib.util; assert importlib.util.find_spec('gradio') is None"
-    system libexec/"bin/python", "-c",
-           "from PIL import __version__; assert __version__.startswith('13.')"
+    system libexec/"bin/python", "-c", <<~PYTHON
+      from PIL import __version__
+      from packaging.specifiers import SpecifierSet
+      if __version__ not in SpecifierSet(">=13.1.0,<14", prereleases=False):
+          raise SystemExit(f"Unsupported Pillow version: {__version__}")
+    PYTHON
     assert_match "browser UI", shell_output("#{bin}/omd-ui --help")
     assert_match "unavailable", shell_output("#{bin}/omd-ui 2>&1", 2)
 

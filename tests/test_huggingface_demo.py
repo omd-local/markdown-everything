@@ -36,6 +36,7 @@ def test_space_image_runs_as_hugging_face_uid_1000():
 def test_space_requirements_exclude_disabled_media_runtime():
     requirements = (SPACE_DIR / "requirements.txt").read_text(encoding="utf-8")
 
+    assert "pillow>=13.1.0,<14" in requirements.splitlines()
     assert "faster-whisper" not in requirements
     assert "yt-dlp" not in requirements
     assert "markitdown[pdf,docx,pptx,xlsx,xls,outlook]==0.1.6" in requirements
