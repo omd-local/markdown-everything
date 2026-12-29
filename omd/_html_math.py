@@ -101,11 +101,14 @@ def convert_local_html(target: str, bin_path: str) -> subprocess.CompletedProces
     try:
         protected, restore = protect_math(text)
     except AssertionError as exc:
-        # Older HTMLParser implementations reject unknown marked sections.
+        # Older HTMLParser implementations reject malformed marked sections.
         # Optional math detection must not prevent the original converter from
         # handling that input; unrelated assertions must still surface.
         message = str(exc)
-        if message.startswith("unknown status keyword ") and message.endswith(" in marked section"):
+        if (
+            message.startswith("unknown status keyword ")
+            and message.endswith(" in marked section")
+        ) or message.startswith("expected name token at "):
             return None
         raise
     if not restore:

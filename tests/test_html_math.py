@@ -21,16 +21,21 @@ MALFORMED_HTML = [
     b"<![BOGUS]><p>$x_1$</p>",
     b"<table><tr><td><![BOGUS]>$x_1$</td></tr></table>",
     b"<code><![BOGUS]>$x_1$</code>",
+    b"<![><p>ordinary tail</p>",
+    b"<p>$n_3$</p><![123]><p>tail</p>",
 ]
 
 
-@pytest.fixture
-def refused_math_parser(monkeypatch):
+@pytest.fixture(params=[
+    "unknown status keyword 'BOGUS' in marked section",
+    "expected name token at '<![>'",
+])
+def refused_math_parser(monkeypatch, request):
     """Keep the fallback contract covered when newer Python accepts the HTML."""
     from omd import _html_math
 
     def refuse(_parser, _source):
-        raise AssertionError("unknown status keyword 'BOGUS' in marked section")
+        raise AssertionError(request.param)
 
     monkeypatch.setattr(_html_math._MathHTML, "feed", refuse)
 
@@ -247,18 +252,24 @@ def test_parser_refusal_does_not_retry_failed_converter(
     assert source.read_bytes() == MALFORMED_HTML[1]
 
 
-def test_unexpected_preprocessor_assertion_is_not_hidden(tmp_path, monkeypatch):
+@pytest.mark.parametrize("message", [
+    "unexpected programming error",
+    "unexpected call to parse_marked_section()",
+    "unknown status keyword without the marked-section suffix",
+])
+def test_unexpected_preprocessor_assertion_is_not_hidden(tmp_path, monkeypatch, message):
     from omd import _html_math
 
     source = tmp_path / "math.html"
     source.write_text("<p>$x_1$</p>", encoding="utf-8")
 
     def fail_protection(_text):
-        raise AssertionError("unexpected programming error")
+        raise AssertionError(message)
 
     monkeypatch.setattr(_html_math, "protect_math", fail_protection)
-    with pytest.raises(AssertionError, match="unexpected programming error"):
+    with pytest.raises(AssertionError) as error:
         _html_math.convert_local_html(str(source), "/fixture/markitdown")
+    assert str(error.value) == message
 
 
 @pytest.mark.parametrize("content", MALFORMED_HTML)
@@ -310,7 +321,8 @@ def test_parser_refusal_with_installed_converter(tmp_path, monkeypatch, content,
         # Some Python patch releases accept the same declaration. The normal
         # eligible math path should then enhance it instead of forcing fallback.
         markdown = output.read_text(encoding="utf-8")
-        assert "$x_1$" in markdown and "$x\\_1$" not in markdown
+        for formula in restore.values():
+            assert formula in markdown and formula.replace("_", "\\_") not in markdown
         assert len(calls) == 1 and calls[0][0] == executable
         staged = Path(calls[0][1])
         assert staged != source and not staged.exists() and not staged.parent.exists()
