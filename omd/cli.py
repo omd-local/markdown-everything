@@ -982,9 +982,13 @@ def route_markitdown(target: str, output: Path | None) -> int:
         result = _route_public_web_url(target, output, bin_path)
         emit_terminal("completed" if result == 0 else "failed")
         return result
-    proc = subprocess.run(
-        [bin_path, target], capture_output=True, text=True,
-    )
+    from omd._html_math import convert_local_html
+
+    proc = None if is_url else convert_local_html(target, bin_path)
+    if proc is None:
+        proc = subprocess.run(
+            [bin_path, target], capture_output=True, text=True,
+        )
     if proc.returncode == 0:
         if output is None:
             sys.stdout.write(proc.stdout)
