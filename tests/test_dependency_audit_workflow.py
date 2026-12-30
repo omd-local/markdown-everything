@@ -1,15 +1,14 @@
 """Keep dependency auditing active for routine security checks and wheel builds."""
 
-from pathlib import Path
 import json
 import os
 import re
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -85,35 +84,33 @@ def test_required_dependency_audit_check_keeps_a_stable_name():
     assert "strategy:" not in aggregate
     assert "matrix:" not in aggregate
     assert "name:" not in aggregate.split("    steps:", 1)[0]
-    assert "needs: [dependency-audit-profiles]" in aggregate
+    assert "needs: [dependency-audit-profiles, pillow-source-builds]" in aggregate
     assert "if: always()" in aggregate
     assert "continue-on-error" not in aggregate
     assert "contents: write" not in aggregate
     assert "needs['dependency-audit-profiles'].result" in aggregate
+    assert "needs['pillow-source-builds'].result" in aggregate
 
 
-@pytest.mark.parametrize("result,expected_success", [
-    ("success", True),
-    ("failure", False),
-    ("cancelled", False),
-    ("skipped", False),
-    ("", False),
-])
-def test_required_dependency_audit_check_rejects_any_unsuccessful_profile(result, expected_success):
+@pytest.mark.parametrize("result", ["success", "failure", "cancelled", "skipped", ""])
+@pytest.mark.parametrize("build_result", ["success", "failure", "cancelled", "skipped", ""])
+def test_required_dependency_audit_check_rejects_any_unsuccessful_profile(result, build_result):
     aggregate = _job("dependency-audit")
     step_name = "      - name: Require all dependency audit profiles\n"
     assert step_name in aggregate
     source = aggregate.split(step_name, 1)[1].split("        run: |\n", 1)[1]
     process = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", textwrap.dedent(source)],
-        env={**os.environ, "AUDIT_RESULT": result},
+        env={**os.environ, "AUDIT_RESULT": result, "PILLOW_BUILD_RESULT": build_result},
         capture_output=True,
         text=True,
         check=False,
     )
-    assert (process.returncode == 0) is expected_success
-    if not expected_success:
+    assert (process.returncode == 0) is (result == build_result == "success")
+    if result != "success":
         assert "Dependency audit profiles did not all pass" in process.stderr
+    elif build_result != "success":
+        assert "Patched Pillow source builds did not all pass" in process.stderr
 
 
 def _validate_report(tmp_path, dependencies, profile="homebrew"):

@@ -201,8 +201,61 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  pillow-source-builds:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+        python-version: ["3.11", "3.12", "3.13"]
+    env:
+      PIP_CACHE_DIR: ${{ runner.temp }}/omd-pillow-private-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Linux image build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev liblcms2-dev libwebp-dev libopenjp2-7-dev
+      - name: Install macOS image build prerequisites
+        if: runner.os == 'macOS'
+        run: brew install jpeg-turbo libtiff freetype little-cms2 webp openjpeg
+      - name: Install isolated verification tooling
+        run: python -m pip install "pip==26.2.1" pytest pytest-timeout pytest-cov defusedxml packaging
+      - name: Build the reviewed source archive
+        run: |
+          python packaging/pillow-backport/build_backport.py --output-dir "$RUNNER_TEMP/pillow-source"
+          python packaging/pillow-backport/build_backport.py --output-dir "$RUNNER_TEMP/pillow-source-repeat"
+          cmp "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" "$RUNNER_TEMP/pillow-source-repeat/pillow-13.0.0+omd.1.tar.gz"
+      - name: Install the patched source through pip
+        run: python -m pip install --no-deps "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz"
+      - name: Freeze the controlled wheel identity
+        run: |
+          python scripts/audit_pillow_backport.py --freeze-wheel --verify-only --source-archive "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" --cache-dir "$PIP_CACHE_DIR" --output-dir pillow-build-evidence
+      - name: Verify the installed extension and upstream regressions
+        run: |
+          python scripts/audit_pillow_backport.py --verify-only --source-archive "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" --cache-dir "$PIP_CACHE_DIR" --output-dir pillow-build-evidence
+          python -m pip check
+      - name: Retain source build and installed binary evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillow-backport-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: |
+            pillow-build-evidence/
+            ${{ runner.temp }}/pillow-source/*.tar.gz
+            ${{ runner.temp }}/pillow-source/provenance.json
+          if-no-files-found: warn
+          retention-days: 30
+
   dependency-audit:
-    needs: [dependency-audit-profiles]
+    needs: [dependency-audit-profiles, pillow-source-builds]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -210,8 +263,13 @@ jobs:
       - name: Require all dependency audit profiles
         env:
           AUDIT_RESULT: ${{ needs['dependency-audit-profiles'].result }}
+          PILLOW_BUILD_RESULT: ${{ needs['pillow-source-builds'].result }}
         run: |
           if [ "$AUDIT_RESULT" != "success" ]; then
             printf 'Dependency audit profiles did not all pass (%s).\n' "$AUDIT_RESULT" >&2
+            exit 1
+          fi
+          if [ "$PILLOW_BUILD_RESULT" != "success" ]; then
+            printf 'Patched Pillow source builds did not all pass (%s).\n' "$PILLOW_BUILD_RESULT" >&2
             exit 1
           fi
