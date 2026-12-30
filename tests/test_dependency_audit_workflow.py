@@ -1,15 +1,15 @@
 """Keep dependency auditing active for routine security checks and wheel builds."""
 
-from pathlib import Path
 import json
 import os
 import re
 import subprocess
 import sys
 import textwrap
+from itertools import product
+from pathlib import Path
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -43,24 +43,31 @@ def test_audit_profiles_cover_homebrew_and_all_declared_conversion_extras():
     assert "fail-fast: false" in audit
     assert "profile: [homebrew, all]" in audit
     assert "matrix.profile == 'homebrew'" in audit
-    assert '".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in audit
-    assert '"pillow>=13.0.0,<14"' in audit
+    assert '".[audit,test]"' in audit
+    assert '"markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in audit
+    assert 'Path("packaging/pillow-backport/manifest.json")' in audit
+    assert "#sha256=" in audit
+    assert "pillow>=13.0.0,<14" not in audit
     assert "matrix.profile == 'all'" in audit
-    assert '".[all,audit]"' in audit
+    assert '".[all,audit,test]"' in audit
     assert 'find_spec("gradio") is None' in audit
+    assert "Run the production converter regression suite" in audit
+    assert 'OMD_REQUIRE_CONVERTER_SMOKE: "1"' in audit
+    assert "run: python -m pytest -q" in audit
 
 
 def test_audit_findings_and_incomplete_coverage_cannot_be_silently_accepted():
     audit = _job("dependency-audit-profiles")
     assert "python -m pip check" in audit
-    assert "python -m pip_audit --local --skip-editable" in audit
-    assert "--format json" in audit
-    assert "--output" in audit
-    assert "skip_reason" in audit
+    assert "python scripts/audit_pillow_backport.py --profile" in audit
+    assert '--cache-dir "$PIP_CACHE_DIR"' in audit
+    assert '--output-dir "audit-evidence-${{ matrix.profile }}"' in audit
+    assert "--verify-only" not in audit
+    assert "--source-archive" not in audit
+    assert audit.index("--freeze-wheel") < audit.index("      - name: Audit every dependency")
     assert "continue-on-error" not in audit
     assert "|| true" not in audit
     assert "--ignore-vuln" not in audit
-    assert "sys.exit(1)" in audit
 
 
 def test_audit_reports_are_retained_without_granting_write_credentials():
@@ -70,7 +77,7 @@ def test_audit_reports_are_retained_without_granting_write_credentials():
     assert "persist-credentials: false" in audit
     assert "if: always()" in audit
     assert "uses: actions/upload-artifact@v4" in audit
-    assert "dependency-audit-${{ matrix.profile }}.json" in audit
+    assert "audit-evidence-${{ matrix.profile }}/" in audit
     assert "if-no-files-found: warn" in audit
     assert "retention-days: 14" in audit
 
@@ -85,87 +92,224 @@ def test_required_dependency_audit_check_keeps_a_stable_name():
     assert "strategy:" not in aggregate
     assert "matrix:" not in aggregate
     assert "name:" not in aggregate.split("    steps:", 1)[0]
-    assert "needs: [dependency-audit-profiles]" in aggregate
+    assert "needs: [dependency-audit-profiles, pillow-source-builds]" in aggregate
     assert "if: always()" in aggregate
     assert "continue-on-error" not in aggregate
     assert "contents: write" not in aggregate
     assert "needs['dependency-audit-profiles'].result" in aggregate
+    assert "needs['pillow-source-builds'].result" in aggregate
 
 
-@pytest.mark.parametrize("result,expected_success", [
-    ("success", True),
-    ("failure", False),
-    ("cancelled", False),
-    ("skipped", False),
-    ("", False),
-])
-def test_required_dependency_audit_check_rejects_any_unsuccessful_profile(result, expected_success):
+@pytest.mark.parametrize("result", ["success", "failure", "cancelled", "skipped", ""])
+@pytest.mark.parametrize("build_result", ["success", "failure", "cancelled", "skipped", ""])
+def test_required_dependency_audit_check_rejects_any_unsuccessful_profile(result, build_result):
     aggregate = _job("dependency-audit")
     step_name = "      - name: Require all dependency audit profiles\n"
     assert step_name in aggregate
     source = aggregate.split(step_name, 1)[1].split("        run: |\n", 1)[1]
     process = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", textwrap.dedent(source)],
-        env={**os.environ, "AUDIT_RESULT": result},
+        env={**os.environ, "AUDIT_RESULT": result, "PILLOW_BUILD_RESULT": build_result},
         capture_output=True,
         text=True,
         check=False,
     )
-    assert (process.returncode == 0) is expected_success
-    if not expected_success:
+    assert (process.returncode == 0) is (result == build_result == "success")
+    if result != "success":
         assert "Dependency audit profiles did not all pass" in process.stderr
+    elif build_result != "success":
+        assert "Patched Pillow source builds did not all pass" in process.stderr
 
 
-def _validate_report(tmp_path, dependencies, profile="homebrew"):
+
+@pytest.mark.parametrize("exit_code", [0, 1, 17, 124])
+def test_audit_policy_failure_propagates_to_the_workflow(tmp_path, exit_code):
     audit = _job("dependency-audit-profiles")
-    step = audit.split("      - name: Reject incomplete audit coverage\n", 1)[1]
-    source = step.split("          python - <<'PY'\n", 1)[1].split("          PY\n", 1)[0]
-    report = tmp_path / f"dependency-audit-{profile}.json"
-    report.write_text(json.dumps({"dependencies": dependencies, "fixes": []}))
-    return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(source)],
+    step = audit.split("      - name: Audit every dependency and verify the installed backport\n", 1)[1]
+    source = step.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
+    source = textwrap.dedent(source).replace("${{ matrix.profile }}", "homebrew")
+    executable = tmp_path / "python"
+    executable.write_text(f"#!/bin/sh\nexit {exit_code}\n")
+    executable.chmod(0o755)
+    process = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", source],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "PIP_CACHE_DIR": str(tmp_path / "cache")},
         cwd=tmp_path,
-        env={**os.environ, "AUDIT_PROFILE": profile},
         capture_output=True,
         text=True,
         check=False,
     )
+    assert process.returncode == exit_code
 
 
-def _audited(*names):
-    return [{"name": name, "version": "13.0.0", "vulns": []} for name in names]
+def test_source_builds_verify_the_actual_installed_binary_on_every_declared_target():
+    job = _job("pillow-source-builds")
+    matrix = job.split("      matrix:\n", 1)[1].split("    steps:\n", 1)[0]
+    axes = {}
+    for name in ("os", "python-version"):
+        match = re.search(rf"^        {name}: \[([^\]]+)\]$", matrix, re.MULTILINE)
+        assert match is not None, f"Missing source-build matrix axis: {name}"
+        axes[name] = [value.strip().strip('"') for value in match.group(1).split(",")]
+        assert len(axes[name]) == len(set(axes[name]))
+    targets = set(product(axes["os"], axes["python-version"]))
+    for name in ("exclude", "include"):
+        match = re.search(rf"^        {name}:\n((?:          .*\n)+)", matrix, re.MULTILINE)
+        declared_rows = [] if match is None else re.findall(
+            r'^          - os: ([\w-]+)\n            python-version: "([^"]+)"$',
+            match.group(1), re.MULTILINE,
+        )
+        rows = set(declared_rows)
+        assert len(declared_rows) == len(rows)
+        if name == "exclude":
+            assert rows <= targets
+            targets.difference_update(rows)
+        else:
+            assert not rows & targets
+            targets.update(rows)
+    assert targets == {
+        ("ubuntu-latest", "3.11"), ("ubuntu-latest", "3.12"), ("ubuntu-latest", "3.13"),
+        ("macos-15", "3.11"), ("macos-15", "3.13"),
+        ("macos-26", "3.12"), ("macos-15-intel", "3.12"),
+    }
+    assert "fail-fast: false" in job
+    assert "Select a fresh private wheel cache" in job
+    assert "cmp " in job
+    assert "pip install --no-deps" in job
+    assert "--freeze-wheel --verify-only --source-archive" in job
+    assert "python scripts/audit_pillow_backport.py --verify-only --source-archive" in job
+    assert "continue-on-error" not in job
+    assert "if: always()" in job
 
 
-def test_coverage_check_accepts_only_the_deliberate_first_party_skip(tmp_path):
-    dependencies = _audited("markitdown", "pillow") + [
-        {"name": "omd", "skip_reason": "distribution marked as editable"}
-    ]
-    result = _validate_report(tmp_path, dependencies)
-    assert result.returncode == 0, result.stderr
-    assert "Audited 2 Python dependencies" in result.stdout
-
-
-@pytest.mark.parametrize("skipped", [
-    {"name": "unpublished-parser", "skip_reason": "not found on PyPI"},
-    {"name": "other-editable", "skip_reason": "distribution marked as editable"},
-    {"name": "omd", "skip_reason": "not found on PyPI"},
+@pytest.mark.parametrize("runner,requested,system,cpu,macos,actual", [
+    ("ubuntu-latest", "3.11", "Linux", "x86_64", "", "3.11"),
+    ("ubuntu-latest", "3.12", "Linux", "x86_64", "", "3.12"),
+    ("ubuntu-latest", "3.13", "Linux", "x86_64", "", "3.13"),
+    ("macos-15", "3.11", "Darwin", "arm64", "15.8.3", "3.11"),
+    ("macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13"),
+    ("macos-26", "3.12", "Darwin", "arm64", "26.2", "3.12"),
+    ("macos-15-intel", "3.12", "Darwin", "x86_64", "15.8.3", "3.12"),
 ])
-def test_coverage_check_rejects_unexpected_skips(tmp_path, skipped):
-    result = _validate_report(tmp_path, _audited("markitdown", "pillow") + [skipped])
-    assert result.returncode != 0
-    assert "Dependencies could not be audited" in result.stderr
-
-
-@pytest.mark.parametrize("dependencies,profile", [
-    ([], "homebrew"),
-    (_audited("markitdown"), "homebrew"),
-    (_audited("markitdown", "pillow"), "all"),
-])
-def test_coverage_check_rejects_empty_or_incomplete_profiles(tmp_path, dependencies, profile):
-    result = _validate_report(tmp_path, dependencies, profile)
-    assert result.returncode != 0
-
-
-def test_all_profile_requires_the_video_downloader_in_the_audit(tmp_path):
-    result = _validate_report(tmp_path, _audited("markitdown", "pillow", "yt-dlp"), "all")
+def test_source_build_target_probe_records_every_actual_target(tmp_path, runner, requested, system, cpu, macos, actual):
+    result, proof = _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual)
     assert result.returncode == 0, result.stderr
+    assert proof["declared_runner"] == runner
+    assert proof["declared_python"] == requested
+    assert proof["actual"]["system"] == system
+    assert proof["actual"]["cpu"] == cpu
+    assert proof["actual"]["macos_version"] == macos
+    assert proof["actual"]["implementation"] == "CPython"
+    assert proof["actual"]["python_version"] == actual + ".10"
+    assert "abi" in proof["actual"]
+    if system == "Linux":
+        assert proof["actual"]["linux_release"] == {"ID": "probe-linux", "VERSION_ID": "42"}
+
+
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize("change", [
+    {"system": "Linux"}, {"cpu": "x86_64"}, {"macos": "15.8.3"},
+    {"actual": "3.13"}, {"implementation": "PyPy"}, {"runner": "unreviewed-runner"},
+])
+def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(tmp_path, optimized, change):
+    arguments = {"runner": "macos-26", "requested": "3.12", "system": "Darwin", "cpu": "arm64", "macos": "26.2", "actual": "3.12"}
+    arguments.update(change)
+    result, proof = _run_source_target_probe(tmp_path, optimized=optimized, **arguments)
+    assert result.returncode != 0
+    assert proof["declared_runner"] == arguments["runner"]
+    assert proof["actual"]["system"] == arguments["system"]
+    assert proof["actual"]["cpu"] == arguments["cpu"]
+    assert proof["actual"]["macos_version"] == arguments["macos"]
+
+
+def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual, implementation="CPython", optimized=False):
+    job = _job("pillow-source-builds")
+    step_name = "      - name: Verify the declared source-build target\n"
+    assert step_name in job
+    step = job.split(step_name, 1)[1].split("      - name:", 1)[0]
+    assert 'DECLARED_RUNNER: ${{ matrix.os }}' in step
+    assert 'DECLARED_PYTHON: ${{ matrix.python-version }}' in step
+    source = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    assert source.startswith("python - <<'PY'\n") and source.endswith("PY\n")
+    source = source.removeprefix("python - <<'PY'\n").removesuffix("PY\n")
+    prefix = f"""import platform, sys
+platform.system = lambda: {system!r}
+platform.machine = lambda: {cpu!r}
+platform.mac_ver = lambda: ({macos!r}, ('', '', ''), {cpu!r})
+platform.platform = lambda: {system + '-' + macos + '-' + cpu!r}
+platform.python_implementation = lambda: {implementation!r}
+platform.python_version = lambda: {actual + '.10'!r}
+platform.freedesktop_os_release = lambda: {{'ID': 'probe-linux', 'VERSION_ID': '42'}}
+sys.version_info = {tuple(int(value) for value in actual.split('.')) + (10, 'final', 0)!r}
+"""
+    process = subprocess.run(
+        [sys.executable, *(["-O"] if optimized else []), "-c", prefix + source],
+        env={**os.environ, "DECLARED_RUNNER": runner, "DECLARED_PYTHON": requested},
+        cwd=tmp_path, capture_output=True, text=True, check=False,
+    )
+    proof_file = tmp_path / "pillow-build-evidence" / "execution-target.json"
+    assert proof_file.is_file(), process.stderr
+    return process, json.loads(proof_file.read_text())
+
+
+@pytest.mark.parametrize("case", ["installed", "missing", "broken-library", "zlib-failure"])
+def test_macos_build_prerequisites_reuse_installed_libraries_and_fail_closed(tmp_path, case):
+    job = _job("pillow-source-builds")
+    step = job.split("      - name: Install macOS image build prerequisites\n", 1)[1].split("      - name:", 1)[0]
+    assert "HOMEBREW_NO_INSTALL_UPGRADE" in step
+    source = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    prefixes = tmp_path / "prefixes"
+    for formula, header, library in (("jpeg-turbo", "jpeglib.h", "libjpeg.dylib"), ("libtiff", "tiff.h", "libtiff.dylib")):
+        prefix = prefixes / formula
+        (prefix / "include").mkdir(parents=True)
+        (prefix / "lib").mkdir()
+        (prefix / "include" / header).touch()
+        if not (case == "broken-library" and formula == "jpeg-turbo"):
+            (prefix / "lib" / library).touch()
+        if not (case == "missing" and formula == "jpeg-turbo"):
+            (prefix / "installed").touch()
+    brew = tmp_path / "brew"
+    brew.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+assert all(os.environ.get(name) == '1' for name in ('HOMEBREW_NO_AUTO_UPDATE', 'HOMEBREW_NO_INSTALL_UPGRADE', 'HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK'))
+args = sys.argv[1:]
+with Path(os.environ['BREW_CALLS']).open('a') as stream:
+    stream.write(json.dumps(args) + '\\n')
+formula = args[-1]
+assert formula in ('jpeg-turbo', 'libtiff'), args
+prefix = Path(os.environ['BREW_PREFIXES']) / formula
+if args[:2] == ['list', '--versions']:
+    sys.exit(0 if (prefix / 'installed').exists() else 1)
+elif args[0] == 'install':
+    (prefix / 'installed').touch()
+elif args[0] == '--prefix':
+    print(prefix)
+else:
+    raise AssertionError(args)
+""")
+    brew.chmod(0o755)
+    xcrun = tmp_path / "xcrun"
+    xcrun.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert args[0] == 'clang' and '-lz' in args
+output = Path(args[args.index('-o') + 1])
+output.write_text('#!/bin/sh\\nexit ' + ('1' if os.environ['PROBE_CASE'] == 'zlib-failure' else '0') + '\\n')
+output.chmod(0o755)
+""")
+    xcrun.chmod(0o755)
+    github_env = tmp_path / "github-env"
+    calls = tmp_path / "brew-calls.jsonl"
+    step_env = dict(re.findall(r'^          ([A-Z_]+): "([^"]*)"$', step, re.MULTILINE))
+    process = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", source],
+        env={**os.environ, **step_env, "PATH": f"{tmp_path}:{os.environ['PATH']}", "BREW_PREFIXES": str(prefixes), "BREW_CALLS": str(calls), "RUNNER_TEMP": str(tmp_path), "GITHUB_ENV": str(github_env), "PROBE_CASE": case},
+        capture_output=True, text=True, check=False,
+    )
+    assert (process.returncode == 0) is (case in {"installed", "missing"}), process.stderr
+    commands = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert [command for command in commands if command[0] == "install"] == ([["install", "jpeg-turbo"]] if case == "missing" else [])
+    if process.returncode == 0:
+        roots = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
+        assert roots == {"JPEG_ROOT": str(prefixes / "jpeg-turbo"), "TIFF_ROOT": str(prefixes / "libtiff")}

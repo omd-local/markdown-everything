@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "base_version": "13.0.0",
+  "version": "13.0.0+omd.1",
+  "advisory_id": "CVE-2026-137940",
+  "aliases": [
+    "GHSA-rr9w-vmjp-9cg9"
+  ],
+  "expires_utc": "2027-01-13T00:00:00Z",
+  "sdist": {
+    "url": "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
+    "sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510"
+  },
+  "patch": {
+    "commit": "f1d7ae17507a9131ee5f7599dd045a6ef4d40e08",
+    "url": "https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.patch",
+    "sha256": "53975af1d4e10057ac91a745343b91dc259d60ce4ee101f68459c107fedce035"
+  },
+  "patched_files": {
+    "PKG-INFO": "d0d6bfe762c723097a8f95a19f486c1bdf5319396566e78782cce6a7f02f8fe7",
+    "Tests/test_imagemath_lambda_eval.py": "8290812cf8b36c3bd5dea0fb49f0768d475a9d24627d85e8c9c4dc591ef450d3",
+    "src/PIL/_version.py": "3220cd5cf904d34a4c96f60f17ccd5f64ef10410343b53caaaf7b3a88b23e8b6",
+    "src/_imagingmath.c": "d697d3af7939a965bd9d1d8778b4e5a65d9393cbaa9b74f8146e1f6a3de7d1dc",
+    "src/pillow.egg-info/PKG-INFO": "d0d6bfe762c723097a8f95a19f486c1bdf5319396566e78782cce6a7f02f8fe7"
+  },
+  "archive": {
+    "filename": "pillow-13.0.0+omd.1.tar.gz",
+    "url": "https://github.com/omd-local/markdown-everything/releases/download/pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz",
+    "sha256": "12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7"
+  }
+}
