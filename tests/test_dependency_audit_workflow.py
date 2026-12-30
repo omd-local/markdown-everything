@@ -39,6 +39,17 @@ def _job(name):
     return match.group("body")
 
 
+def _upload_step(job, name):
+    match = re.search(
+        rf"^      - name: {re.escape(name)}\n(?P<body>.*?)(?=^      - |\Z)",
+        _job(job), re.MULTILINE | re.DOTALL,
+    )
+    assert match is not None, f"Missing {name} upload"
+    body = match.group("body")
+    assert "        uses: actions/upload-artifact@v4\n" in body
+    return body
+
+
 def test_dependency_audits_run_daily_and_on_code_changes():
     workflow = WORKFLOW.read_text()
     assert 'cron: "17 9 * * *"' in workflow
@@ -203,6 +214,50 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
     assert 'repo / "scripts/audit_pillow_backport.py"' in source
     assert "continue-on-error" not in job
     assert "if: always()" in job
+
+
+@pytest.mark.parametrize("minor", [None, "3.11", "3.12", "3.13"])
+def test_source_evidence_uploads_retain_the_complete_case_inventory(minor):
+    name = "Retain source build and installed binary evidence"
+    if minor is None:
+        body = _upload_step("pillow-source-builds", name)
+        artifact = "pillow-backport-${{ matrix.os }}-py${{ matrix.python-version }}"
+        path = "pillow-build-evidence/"
+        condition = "always()"
+    else:
+        case = "arm" + minor.replace(".", "")
+        body = _upload_step("pillow-source-arm-bundle", f"{name} ({minor})")
+        artifact = f"pillow-backport-macos-15-py{minor}"
+        path = f"${{{{ steps.{case}_bootstrap.outputs.evidence_dir }}}}"
+        condition = f"always() && steps.{case}_bootstrap.outputs.case_root != '' && steps.{case}_bootstrap.outputs.evidence_dir != ''"
+    assert f"        if: {condition}\n" in body
+    assert body.split("        with:\n", 1)[1].strip() == "\n".join([
+        f"name: {artifact}",
+        f"          path: {path}",
+        "          include-hidden-files: true",
+        "          if-no-files-found: warn",
+        "          retention-days: 30",
+    ])
+
+
+@pytest.mark.parametrize("job,name,inputs", [
+    ("wheel", "Upload tested pull-request wheel", [
+        "name: omd-engine-pr-wheel", "path: dist/pr-candidate/",
+        "if-no-files-found: error", "retention-days: 14",
+    ]),
+    ("dependency-audit-profiles", "Retain dependency audit report", [
+        "name: omd-python-dependency-audit-${{ matrix.profile }}", "path: |",
+        "  audit-evidence-${{ matrix.profile }}/", "  !audit-evidence-${{ matrix.profile }}/*.tar.gz",
+        "if-no-files-found: warn", "retention-days: 14",
+    ]),
+    ("pillow-source-builds", "Retain one canonical source archive", [
+        "name: pillow-backport-canonical-source", "path: ${{ runner.temp }}/pillow-source/*.tar.gz",
+        "if-no-files-found: warn", "retention-days: 30",
+    ]),
+])
+def test_other_artifact_uploads_keep_their_existing_scope(job, name, inputs):
+    body = _upload_step(job, name)
+    assert body.split("        with:\n", 1)[1].strip() == "\n          ".join(inputs)
 
 
 @pytest.mark.parametrize("runner,requested,system,cpu,macos,actual", [

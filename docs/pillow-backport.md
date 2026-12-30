@@ -85,6 +85,11 @@ Cross-case path reuse or incomplete evidence is rejected. This scheduling
 change needs fresh exact-head and subsequent main results; prior passing
 results and the published b7 tag do not validate a new checkout.
 
+Source-proof uploads include hidden files within each existing generated
+evidence directory, including pytest cache metadata named by the complete
+inventory. Upload scope does not extend to the checkout or home directory;
+the independent inventory and hash checks still reject missing evidence.
+
 The target probe records expected and actual OS, CPU, Python implementation,
 version and ABI before rejecting any mismatch. All three macOS 15 ARM targets
 explicitly select this stable toolchain through process-level `DEVELOPER_DIR`

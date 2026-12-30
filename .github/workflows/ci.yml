@@ -250,6 +250,7 @@ jobs:
         with:
           name: pillow-backport-${{ matrix.os }}-py${{ matrix.python-version }}
           path: pillow-build-evidence/
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
       - name: Retain one canonical source archive
@@ -323,6 +324,7 @@ jobs:
         with:
           name: pillow-backport-macos-15-py3.11
           path: ${{ steps.arm311_bootstrap.outputs.evidence_dir }}
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
       - name: Set up ARM CPython (3.12)
@@ -376,6 +378,7 @@ jobs:
         with:
           name: pillow-backport-macos-15-py3.12
           path: ${{ steps.arm312_bootstrap.outputs.evidence_dir }}
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
       - name: Set up ARM CPython (3.13)
@@ -429,6 +432,7 @@ jobs:
         with:
           name: pillow-backport-macos-15-py3.13
           path: ${{ steps.arm313_bootstrap.outputs.evidence_dir }}
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
       - name: Require all three isolated ARM cases
