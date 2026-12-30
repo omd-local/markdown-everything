@@ -11,7 +11,6 @@ import pytest
 from omd import __version__
 from omd.ui_unavailable import main
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -34,9 +33,13 @@ def test_distribution_extras_do_not_install_deferred_ui_dependencies():
             re.match(r"(gradio|python-multipart|starlette)\b", requirement)
             for requirement in values
         )
+    manifest = json.loads(
+        (ROOT / "packaging/pillow-backport/manifest.json").read_text(encoding="utf-8")
+    )
+    archive = manifest["archive"]
     for extra in ("markitdown", "all"):
         assert [req for req in requirements[extra] if req.startswith("pillow")] == [
-            "pillow>=13.0.0,<14"
+            f"pillow @ {archive['url']}#sha256={archive['sha256']}"
         ]
     assert 'dependencies = []' in metadata
 

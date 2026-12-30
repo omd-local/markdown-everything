@@ -31,12 +31,16 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# Lower bounds keep installs flexible. Release builds should use a constraints
-# file or audited lock because parsers and agent-facing tools are supply-chain
-# sensitive.
+# Other lower bounds keep installs flexible. The temporary Pillow source
+# backport is hash-pinned so conversion installs receive the reviewed fix.
+# This GitHub-release metadata must not be uploaded to public PyPI; see
+# docs/pillow-backport.md for provenance, build prerequisites and removal.
 # Conversion extras require Python 3.11+ because their Pillow dependency must
 # include the current security fixes. The dependency-free core supports 3.10+.
-markitdown = ["markitdown[all]>=0.1.6,<0.2", "pillow>=13.0.0,<14"]
+markitdown = [
+    "markitdown[all]>=0.1.6,<0.2",
+    "pillow @ https://github.com/omd-local/markdown-everything/releases/download/pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz#sha256=12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7",
+]
 # yt-dlp is the easiest Python dep for non-Douyin reels.
 reel = ["yt-dlp>=2024.10.0"]
 # The browser UI is deferred for this core backend release. Do not restore its
@@ -49,7 +53,7 @@ audit = ["pip-audit>=2.10.0"]
 # Browser UI dependencies are intentionally excluded.
 all = [
     "markitdown[all]>=0.1.6,<0.2",
-    "pillow>=13.0.0,<14",
+    "pillow @ https://github.com/omd-local/markdown-everything/releases/download/pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz#sha256=12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7",
     "yt-dlp>=2024.10.0",
 ]
 
