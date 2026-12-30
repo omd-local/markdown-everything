@@ -168,8 +168,8 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
             targets.update(rows)
     assert targets == {
         ("ubuntu-latest", "3.11"), ("ubuntu-latest", "3.12"), ("ubuntu-latest", "3.13"),
-        ("xcode-27", "3.11"), ("macos-15", "3.13"),
-        ("macos-26", "3.12"), ("macos-15-intel", "3.12"),
+        ("macos-15", "3.11"), ("macos-15", "3.12"), ("macos-15", "3.13"),
+        ("macos-15-intel", "3.12"),
     }
     assert "fail-fast: false" in job
     assert "Select a fresh private wheel cache" in job
@@ -185,9 +185,9 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
     ("ubuntu-latest", "3.11", "Linux", "x86_64", "", "3.11"),
     ("ubuntu-latest", "3.12", "Linux", "x86_64", "", "3.12"),
     ("ubuntu-latest", "3.13", "Linux", "x86_64", "", "3.13"),
-    ("xcode-27", "3.11", "Darwin", "arm64", "27.0.1", "3.11"),
+    ("macos-15", "3.11", "Darwin", "arm64", "15.8.3", "3.11"),
     ("macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13"),
-    ("macos-26", "3.12", "Darwin", "arm64", "26.2", "3.12"),
+    ("macos-15", "3.12", "Darwin", "arm64", "15.8.3", "3.12"),
     ("macos-15-intel", "3.12", "Darwin", "x86_64", "15.8.3", "3.12"),
 ])
 def test_source_build_target_probe_records_every_actual_target(tmp_path, runner, requested, system, cpu, macos, actual):
@@ -201,35 +201,20 @@ def test_source_build_target_probe_records_every_actual_target(tmp_path, runner,
     assert proof["actual"]["implementation"] == "CPython"
     assert proof["actual"]["python_version"] == actual + ".10"
     assert "abi" in proof["actual"]
-    assert ("toolchain" in proof["expected"]) is (runner in {"xcode-27", "macos-15"})
-    assert ("toolchain" in proof["actual"]) is (runner in {"xcode-27", "macos-15"})
+    assert ("toolchain" in proof["expected"]) is (runner == "macos-15")
+    assert ("toolchain" in proof["actual"]) is (runner == "macos-15")
     if system == "Linux":
         assert proof["actual"]["linux_release"] == {"ID": "probe-linux", "VERSION_ID": "42"}
 
 
-@pytest.mark.parametrize("optimized", [False, True])
-@pytest.mark.parametrize("change", [
-    {"system": "Linux"}, {"cpu": "x86_64"}, {"macos": "15.8.3"},
-    {"actual": "3.13"}, {"implementation": "PyPy"}, {"runner": "unreviewed-runner"},
-])
-def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(tmp_path, optimized, change):
-    arguments = {"runner": "macos-26", "requested": "3.12", "system": "Darwin", "cpu": "arm64", "macos": "26.2", "actual": "3.12"}
-    arguments.update(change)
-    result, proof = _run_source_target_probe(tmp_path, optimized=optimized, **arguments)
-    assert result.returncode != 0
-    assert proof["declared_runner"] == arguments["runner"]
-    assert proof["actual"]["system"] == arguments["system"]
-    assert proof["actual"]["cpu"] == arguments["cpu"]
-    assert proof["actual"]["macos_version"] == arguments["macos"]
-
-
+@pytest.mark.parametrize("requested", ["3.11", "3.12", "3.13"])
 @pytest.mark.parametrize("optimized", [False, True])
 @pytest.mark.parametrize("change", [
     {"system": "Linux"}, {"cpu": "x86_64"}, {"macos": "26.2"},
-    {"actual": "3.12"}, {"implementation": "PyPy"}, {"runner": "unreviewed-runner"},
+    {"actual": "3.10"}, {"implementation": "PyPy"}, {"runner": "unreviewed-runner"},
 ])
-def test_macos15_target_rejects_identity_mismatch_even_optimized(tmp_path, optimized, change):
-    arguments = {"runner": "macos-15", "requested": "3.13", "system": "Darwin", "cpu": "arm64", "macos": "15.8.3", "actual": "3.13"}
+def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(tmp_path, requested, optimized, change):
+    arguments = {"runner": "macos-15", "requested": requested, "system": "Darwin", "cpu": "arm64", "macos": "15.8.3", "actual": requested}
     arguments.update(change)
     result, proof = _run_source_target_probe(tmp_path, optimized=optimized, **arguments)
     assert result.returncode != 0
@@ -239,8 +224,24 @@ def test_macos15_target_rejects_identity_mismatch_even_optimized(tmp_path, optim
     assert proof["actual"]["macos_version"] == arguments["macos"]
 
 
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize("runner,requested,macos", [
+    ("xcode-27", "3.11", "27.0.1"), ("macos-26", "3.12", "26.2"),
+])
+def test_source_build_target_probe_rejects_retired_runner_after_retaining_evidence(tmp_path, optimized, runner, requested, macos):
+    result, proof = _run_source_target_probe(
+        tmp_path, runner, requested, "Darwin", "arm64", macos, requested,
+        optimized=optimized,
+    )
+    assert result.returncode != 0
+    assert proof["declared_runner"] == runner
+    assert proof["expected"] is None
+    assert proof["actual"]["macos_version"] == macos
+
+
 @pytest.mark.parametrize("runner,requested,macos,developer,build", [
-    ("xcode-27", "3.11", "27.0.1", "/Applications/Xcode_27.1.app/Contents/Developer", "27A9275"),
+    ("macos-15", "3.11", "15.8.3", "/Applications/Xcode_16.4.app/Contents/Developer", "16F6"),
+    ("macos-15", "3.12", "15.8.3", "/Applications/Xcode_16.4.app/Contents/Developer", "16F6"),
     ("macos-15", "3.13", "15.8.3", "/Applications/Xcode_16.4.app/Contents/Developer", "16F6"),
 ])
 @pytest.mark.parametrize("optimized", [False, True])
@@ -272,7 +273,6 @@ def test_xcode_target_rejects_toolchain_mismatch_after_retaining_evidence(tmp_pa
 
 
 @pytest.mark.parametrize("runner,step_name,developer", [
-    ("xcode-27", "Select the reviewed stable Xcode", "/Applications/Xcode_27.1.app/Contents/Developer"),
     ("macos-15", "Select the reviewed stable macOS 15 Xcode", "/Applications/Xcode_16.4.app/Contents/Developer"),
 ])
 def test_xcode_stable_selection_applies_to_every_later_build_step(runner, step_name, developer):
@@ -283,13 +283,15 @@ def test_xcode_stable_selection_applies_to_every_later_build_step(runner, step_n
     assert '>> "$GITHUB_ENV"' in selection
     assert job.index(step_name) < job.index("Verify the declared source-build target")
     assert "xcode-select" not in job
+    assert "      - name: Select the reviewed stable Xcode\n" not in job
     configuration = (ROOT / ".github" / "actionlint.yaml").read_text()
     assert configuration == "self-hosted-runner:\n  labels: [xcode-27]\n"
 
 
 @pytest.mark.parametrize("optimized", [False, True])
 @pytest.mark.parametrize("runner,requested,macos", [
-    ("xcode-27", "3.11", "27.0.1"), ("macos-15", "3.13", "15.8.3"),
+    ("macos-15", "3.11", "15.8.3"), ("macos-15", "3.12", "15.8.3"),
+    ("macos-15", "3.13", "15.8.3"),
 ])
 def test_toolchain_missing_command_retains_all_five_records(tmp_path, optimized, runner, requested, macos):
     result, proof = _run_source_target_probe(
@@ -304,11 +306,12 @@ def test_toolchain_missing_command_retains_all_five_records(tmp_path, optimized,
     assert all(commands[name]["returncode"] == 0 for name in ("sdk_version", "sdk_path", "clang_path", "clang_version"))
 
 
+@pytest.mark.parametrize("requested", ["3.11", "3.12", "3.13"])
 @pytest.mark.parametrize("optimized", [False, True])
-def test_macos15_does_not_accept_the_xcode27_tuple(tmp_path, optimized):
+def test_macos15_does_not_accept_the_xcode27_tuple(tmp_path, requested, optimized):
     change = {"xcode": {"returncode": 0, "stdout": "Xcode 27.1\nBuild version 27A9275\n", "stderr": ""}}
     result, proof = _run_source_target_probe(
-        tmp_path, "macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13",
+        tmp_path, "macos-15", requested, "Darwin", "arm64", "15.8.3", requested,
         optimized=optimized, toolchain_change=change,
     )
     assert result.returncode != 0

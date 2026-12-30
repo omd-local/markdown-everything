@@ -36,41 +36,43 @@ tags. It establishes only those tested targets; source distribution alone does
 not prove all operating systems or architectures work.
 
 The seven required source-build targets are Ubuntu x64/Python 3.11–3.13,
-macOS 27 ARM/Python 3.11 (`xcode-27`), macOS 15 ARM/Python 3.13,
-macOS 26 ARM/Python 3.12, and macOS 15 Intel/Python 3.12. Earlier macOS 15
-ARM allocations and bounded retries failed before executing any step. A later
-`xcode-27`/Python 3.13 allocation and its one retry also failed without a runner;
-only that target is moved back to macOS 15 ARM. Those capacity failures remain
-failed historical records. Replacement targets must complete the same source,
-installed-binary, regression and codec checks; all seven targets and both
-production profiles still block the existing required audit gate until they
-actually pass.
+macOS 15 ARM/Python 3.11–3.13, and macOS 15 Intel/Python 3.12. The current
+matrix does not establish macOS 26 or 27 ARM source-build coverage. Earlier
+macOS 15 allocations and retries, and a later `xcode-27`/Python 3.13
+allocation and its retry, failed before any step executed. Those capacity
+failures remain failed historical records.
+
+On [the subsequent 4a6c run's second attempt](https://github.com/omd-local/markdown-everything/actions/runs/52778334990/attempts/2),
+macOS 15 ARM/Python 3.13 actually passed. The `xcode-27`/Python 3.11 and
+macOS 26 ARM/Python 3.12 jobs both ended cancelled with official notices that
+a hosted runner was not acquired, no runner allocation and no executed steps.
+Only the macOS 26 job also carried an ARM capacity notice. Those two failed
+allocations are replaced by macOS 15 ARM/Python 3.11 and 3.12; the successful
+Python 3.13 target remains. Every new head must pass all seven source targets
+and both production profiles through the same source, installed-binary,
+regression, codec and audit checks. Earlier results do not substitute for
+current-head evidence.
 
 The target probe records expected and actual OS, CPU, Python implementation,
-version and ABI before rejecting any mismatch. Reviewed ARM targets explicitly
-select these stable toolchains through process-level `DEVELOPER_DIR` for every
-subsequent build step, without changing the global Xcode selection:
+version and ABI before rejecting any mismatch. All three macOS 15 ARM targets
+explicitly select this stable toolchain through process-level `DEVELOPER_DIR`
+for every subsequent build step, without changing the global Xcode selection:
 
 | Target | Developer directory | Required Xcode/build | Required SDK |
 | --- | --- | --- | --- |
-| `xcode-27`/Python 3.11 | `/Applications/Xcode_27.1.app/Contents/Developer` | 27.1 / 27A9275 | 27.0 |
-| `macos-15` ARM/Python 3.13 | `/Applications/Xcode_16.4.app/Contents/Developer` | 16.4 / 16F6 | 15.5 |
+| `macos-15` ARM/Python 3.11–3.13 | `/Applications/Xcode_16.4.app/Contents/Developer` | 16.4 / 16F6 | 15.5 |
 
 Before validation, evidence retains every toolchain command's arguments, exit
 status, stdout and stderr. Missing or failed commands and SDK/compiler paths
 outside the selected developer directory reject the target. A different stable
-version or release candidate is not implicitly accepted. The retained
-`xcode-27` selection comes from the [reviewed immutable runner image manifest](https://github.com/actions/runner-images/blob/f4a4cde3482c9e05ed4015515fbce0767e404fa9/images/macos/xcode-27-arm64-Readme.md).
-The macOS 15 selection uses the [reviewed immutable official runner image blob](https://api.github.com/repos/actions/runner-images/git/blobs/2aeb60782215315baafe27fa1fee83e036049300).
-Other targets do not inherit either ARM toolchain selection. The exact
-`xcode-27` label remains in actionlint's known-label configuration; unknown
-runner labels remain rejected.
+version or release candidate is not implicitly accepted. The macOS 15 selection
+uses the [reviewed immutable official runner image blob](https://api.github.com/repos/actions/runner-images/git/blobs/2aeb60782215315baafe27fa1fee83e036049300).
+Ubuntu and macOS 15 Intel targets do not inherit the ARM toolchain selection.
 
-A new macOS 15 ARM/Python 3.13 result establishes only its actually recorded
-OS/Python/ABI target, after that job passes. It does not establish current
-macOS 15 ARM/Python 3.11 or 3.12 coverage. Historical macOS 15 results remain
-historical evidence; macOS 26/27 and local results add coverage only for their
-actual targets.
+Passing new-head jobs establish only their actually recorded OS, Python and ABI
+combinations. Older macOS 15/26/27 and local results remain historical evidence
+for their actual targets and heads; they do not establish the current matrix's
+coverage or add current macOS 26/27 ARM coverage.
 
 The mandatory image checks cover PNG, JPEG, TIFF, GIF and BMP and require native
 JPEG, zlib and libtiff support. macOS CI reuses installed required libraries and
