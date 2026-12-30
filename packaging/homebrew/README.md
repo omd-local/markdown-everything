@@ -175,6 +175,13 @@ The formula uses `preserve_rpath` because some document conversion wheels carry
 valid short `@rpath` IDs; expanding them to long Cellar paths can exceed their
 Mach-O load-command headers.
 
+Homebrew normally deletes pip provenance and installed file inventories. The
+formula's two exact `skip_clean` paths preserve only this Pillow backport's
+`direct_url.json` and `RECORD`, so post-install source checks remain possible.
+Keep those versioned paths aligned with the reviewed manifest and verify the
+finished installation against its retained wheel after Homebrew's linkage
+processing. Do not exempt the whole virtualenv or Pillow directory from cleanup.
+
 ## Restore the browser UI in a later release
 
 The separately audited demo now supports Gradio 6.32.0 and Pillow 13. Restoring

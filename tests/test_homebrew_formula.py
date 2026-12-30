@@ -46,6 +46,15 @@ def test_homebrew_formula_preserves_extension_wheel_rpaths():
     assert re.search(r"^\s+preserve_rpath$", formula, re.MULTILINE)
 
 
+def test_homebrew_cleanup_retains_only_the_reviewed_pillow_proof_inputs():
+    formula = FORMULA.read_text(encoding="utf-8")
+    declarations = re.findall(r"^  skip_clean (.*?)(?=\n\s*\n)", formula, re.MULTILINE | re.DOTALL)
+    assert len(declarations) == 1
+    retained = re.findall(r'"([^"\n]+)"', declarations[0])
+    metadata = f"libexec/lib/python3.12/site-packages/pillow-{MANIFEST['version']}.dist-info"
+    assert retained == [f"{metadata}/direct_url.json", f"{metadata}/RECORD"]
+
+
 def test_homebrew_formula_checks_ui_is_deferred_without_gradio():
     formula = FORMULA.read_text(encoding="utf-8")
 

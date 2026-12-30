@@ -20,6 +20,11 @@ class Omd < Formula
   # not fit in the wheels' Mach-O load-command headers.
   preserve_rpath
 
+  # Homebrew normally removes pip's provenance and file inventory. Retain only
+  # the two inputs required to verify this exact temporary Pillow backport.
+  skip_clean "libexec/lib/python3.12/site-packages/pillow-13.0.0+omd.1.dist-info/direct_url.json",
+             "libexec/lib/python3.12/site-packages/pillow-13.0.0+omd.1.dist-info/RECORD"
+
   # Runtime packages install into an isolated virtualenv. Keep the default
   # Home backend install focused on common document formats; local
   # transcription remains an optional, machine-specific capability.
