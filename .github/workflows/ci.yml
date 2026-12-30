@@ -209,8 +209,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15]
         python-version: ["3.11", "3.12", "3.13"]
-    env:
-      PIP_CACHE_DIR: ${{ runner.temp }}/omd-pillow-private-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -218,6 +216,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Select a fresh private wheel cache
+        run: printf 'PIP_CACHE_DIR=%s\n' "$(mktemp -d "$RUNNER_TEMP/omd-pillow-cache.XXXXXX")" >> "$GITHUB_ENV"
       - name: Install Linux image build prerequisites
         if: runner.os == 'Linux'
         run: |
