@@ -361,8 +361,12 @@ print(json.dumps({'formats':results,'jpeg':features.check('jpg'),'zlib':features
 """
     codecs = run_logged([sys.executable, "-I", "-c", codec_code], output, "normal-codecs", cwd=output)
     require(codecs.returncode == 0, "Normal image codec regression failed")
+    normal_codecs = json.loads(codecs.stdout)
+    require(isinstance(normal_codecs, dict), "Malformed normal image codec report")
+    for feature in ("jpeg", "zlib", "libtiff"):
+        require(normal_codecs.get(feature) is True, f"Required native image codec unavailable or invalid: {feature}")
     require(run_logged([sys.executable, "-m", "pip", "check"], output, "pip-check").returncode == 0, "Installed dependency check failed")
-    return {"official_tests_passed": 26, "normal_codecs": json.loads(codecs.stdout)}
+    return {"official_tests_passed": 26, "normal_codecs": normal_codecs}
 
 
 def canonical_name(name):

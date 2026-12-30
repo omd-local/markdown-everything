@@ -35,6 +35,12 @@ The CI evidence records the actual OS, CPU, Python ABI, codec support and wheel
 tags. It establishes only those tested targets; source distribution alone does
 not prove all operating systems or architectures work.
 
+The mandatory image checks cover PNG, JPEG, TIFF, GIF and BMP and require native
+JPEG, zlib and libtiff support. macOS CI reuses installed required libraries and
+checks SDK zlib rather than upgrading unrelated optional libraries. JPEG2000,
+WebP, fonts and color management remain target-dependent and are not certified
+by these five-format checks; normal Pillow feature detection stays enabled.
+
 ## Audit and installed-binary evidence
 
 The original installed-environment `pip-audit` report, stderr and exit code remain

@@ -233,7 +233,31 @@ jobs:
           sudo apt-get install -y libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev liblcms2-dev libwebp-dev libopenjp2-7-dev
       - name: Install macOS image build prerequisites
         if: runner.os == 'macOS'
-        run: brew install jpeg-turbo libtiff freetype little-cms2 webp openjpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          # Reuse existing required libraries instead of upgrading unrelated
+          # optional codecs and recursively compiling CMake on Intel runners.
+          for formula in jpeg-turbo libtiff; do
+            if ! brew list --versions "$formula" >/dev/null; then
+              brew install "$formula"
+            fi
+          done
+          jpeg_root="$(brew --prefix jpeg-turbo)"
+          tiff_root="$(brew --prefix libtiff)"
+          test -r "$jpeg_root/include/jpeglib.h"
+          test -r "$jpeg_root/lib/libjpeg.dylib"
+          test -r "$tiff_root/include/tiff.h"
+          test -r "$tiff_root/lib/libtiff.dylib"
+          printf 'JPEG_ROOT=%s\nTIFF_ROOT=%s\n' "$jpeg_root" "$tiff_root" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/omd-zlib-probe.c" <<'C'
+          #include <zlib.h>
+          int main(void) { return zlibVersion()[0] ? 0 : 1; }
+          C
+          xcrun clang "$RUNNER_TEMP/omd-zlib-probe.c" -lz -o "$RUNNER_TEMP/omd-zlib-probe"
+          "$RUNNER_TEMP/omd-zlib-probe"
       - name: Install isolated verification tooling
         run: python -m pip install "pip==26.2.1" pytest pytest-timeout pytest-cov defusedxml packaging
       - name: Build the reviewed source archive

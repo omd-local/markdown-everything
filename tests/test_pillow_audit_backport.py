@@ -150,6 +150,56 @@ def test_changed_frozen_wheel_fails(audit, tmp_path):
 
 
 @pytest.fixture
+def runtime_evidence(audit, tmp_path, monkeypatch):
+    """Exercise report acceptance separately from actual installed-runtime QA."""
+    codecs = {
+        "formats": [{"format": name} for name in ("PNG", "JPEG", "TIFF", "GIF", "BMP")],
+        "jpeg": True,
+        "zlib": True,
+        "libtiff": True,
+    }
+    calls = []
+    regression = tmp_path / "test_official_imagemath.py"
+    regression.write_text("# Upstream execution is covered by installed-runtime QA.\n")
+    monkeypatch.setattr(audit, "regression_file", lambda *_args: regression)
+
+    def run_logged(_command, output_dir, name, **_kwargs):
+        calls.append(name)
+        if name == "official-imagemath":
+            (Path(output_dir) / "official-imagemath.xml").write_text(
+                '<testsuites><testsuite tests="26" failures="0" errors="0" skipped="0"/></testsuites>'
+            )
+        return types.SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(codecs) if name == "normal-codecs" else "",
+        )
+
+    monkeypatch.setattr(audit, "run_logged", run_logged)
+    return codecs, calls
+
+
+def test_runtime_evidence_retains_all_required_native_codecs(audit, runtime_evidence, tmp_path):
+    codecs, calls = runtime_evidence
+    proof = audit.verify_runtime({}, None, tmp_path)
+    assert proof == {"official_tests_passed": 26, "normal_codecs": codecs}
+    assert calls == ["official-imagemath", "normal-codecs", "pip-check"]
+
+
+@pytest.mark.parametrize("feature", ["jpeg", "zlib", "libtiff"])
+@pytest.mark.parametrize("damage", ["missing", "false", "number", "string", "null"])
+def test_runtime_rejects_missing_or_malformed_required_native_codec(
+    audit, runtime_evidence, tmp_path, feature, damage,
+):
+    codecs, _calls = runtime_evidence
+    if damage == "missing":
+        del codecs[feature]
+    else:
+        codecs[feature] = {"false": False, "number": 1, "string": "true", "null": None}[damage]
+    with pytest.raises(audit.PolicyError, match=feature):
+        audit.verify_runtime({}, None, tmp_path)
+
+
+@pytest.fixture
 def wheel_install(audit, tmp_path, monkeypatch):
     """Synthetic bytes test the comparator, never substitute for runtime QA."""
     from packaging.tags import sys_tags

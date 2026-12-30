@@ -1,5 +1,6 @@
 """Keep dependency auditing active for routine security checks and wheel builds."""
 
+import json
 import os
 import re
 import subprocess
@@ -152,3 +153,67 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
     assert "python scripts/audit_pillow_backport.py --verify-only --source-archive" in job
     assert "continue-on-error" not in job
     assert "if: always()" in job
+
+
+@pytest.mark.parametrize("case", ["installed", "missing", "broken-library", "zlib-failure"])
+def test_macos_build_prerequisites_reuse_installed_libraries_and_fail_closed(tmp_path, case):
+    job = _job("pillow-source-builds")
+    step = job.split("      - name: Install macOS image build prerequisites\n", 1)[1].split("      - name:", 1)[0]
+    assert "HOMEBREW_NO_INSTALL_UPGRADE" in step
+    source = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    prefixes = tmp_path / "prefixes"
+    for formula, header, library in (("jpeg-turbo", "jpeglib.h", "libjpeg.dylib"), ("libtiff", "tiff.h", "libtiff.dylib")):
+        prefix = prefixes / formula
+        (prefix / "include").mkdir(parents=True)
+        (prefix / "lib").mkdir()
+        (prefix / "include" / header).touch()
+        if not (case == "broken-library" and formula == "jpeg-turbo"):
+            (prefix / "lib" / library).touch()
+        if not (case == "missing" and formula == "jpeg-turbo"):
+            (prefix / "installed").touch()
+    brew = tmp_path / "brew"
+    brew.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+assert all(os.environ.get(name) == '1' for name in ('HOMEBREW_NO_AUTO_UPDATE', 'HOMEBREW_NO_INSTALL_UPGRADE', 'HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK'))
+args = sys.argv[1:]
+with Path(os.environ['BREW_CALLS']).open('a') as stream:
+    stream.write(json.dumps(args) + '\\n')
+formula = args[-1]
+assert formula in ('jpeg-turbo', 'libtiff'), args
+prefix = Path(os.environ['BREW_PREFIXES']) / formula
+if args[:2] == ['list', '--versions']:
+    sys.exit(0 if (prefix / 'installed').exists() else 1)
+elif args[0] == 'install':
+    (prefix / 'installed').touch()
+elif args[0] == '--prefix':
+    print(prefix)
+else:
+    raise AssertionError(args)
+""")
+    brew.chmod(0o755)
+    xcrun = tmp_path / "xcrun"
+    xcrun.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert args[0] == 'clang' and '-lz' in args
+output = Path(args[args.index('-o') + 1])
+output.write_text('#!/bin/sh\\nexit ' + ('1' if os.environ['PROBE_CASE'] == 'zlib-failure' else '0') + '\\n')
+output.chmod(0o755)
+""")
+    xcrun.chmod(0o755)
+    github_env = tmp_path / "github-env"
+    calls = tmp_path / "brew-calls.jsonl"
+    step_env = dict(re.findall(r'^          ([A-Z_]+): "([^"]*)"$', step, re.MULTILINE))
+    process = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", source],
+        env={**os.environ, **step_env, "PATH": f"{tmp_path}:{os.environ['PATH']}", "BREW_PREFIXES": str(prefixes), "BREW_CALLS": str(calls), "RUNNER_TEMP": str(tmp_path), "GITHUB_ENV": str(github_env), "PROBE_CASE": case},
+        capture_output=True, text=True, check=False,
+    )
+    assert (process.returncode == 0) is (case in {"installed", "missing"}), process.stderr
+    commands = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert [command for command in commands if command[0] == "install"] == ([["install", "jpeg-turbo"]] if case == "missing" else [])
+    if process.returncode == 0:
+        roots = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
+        assert roots == {"JPEG_ROOT": str(prefixes / "jpeg-turbo"), "TIFF_ROOT": str(prefixes / "libtiff")}
