@@ -53,6 +53,38 @@ and both production profiles through the same source, installed-binary,
 regression, codec and audit checks. Earlier results do not substitute for
 current-head evidence.
 
+The [0fd run](https://github.com/omd-local/markdown-everything/actions/runs/52788785583)
+subsequently failed all three macOS 15 ARM allocations before any runner or
+step was assigned. Each had the official hosted-runner-not-acquired failure
+and an ARM capacity notice. Its six dependency proofs and separate canonical
+source artifact do not establish the missing three ARM results.
+
+CI now schedules the three ARM ABI cases sequentially on one hosted macOS 15
+runner, with a separate explicit setup-python executable, private venv without
+system packages, cache, source/repeat builds and evidence directory per case.
+This is one shared host, not three independent host samples. Ubuntu and Intel
+keep their existing single-case environments; both production profiles keep
+their full audits. Fourteen jobs still cover seven source cases and two
+production profiles, yielding nine independently checked dependency proofs.
+The canonical source archive and PR wheel are additional artifacts.
+
+Each ARM case retains a 25-minute total deadline across its visible stages;
+the bundle has 100 minutes for all three cases plus setup and uploads. A timed
+out command terminates its process group and records a failed outcome. A case
+failure does not suppress later independent cases, but the bundle, stable
+dependency aggregate and wheel gate reject any failed, skipped, cancelled or
+missing case/stage/upload. Runner loss or whole-job cancellation can prevent
+later execution and therefore fails the complete proof requirement.
+
+Each successful ARM artifact includes `case-boundary.json`, cross-checked
+against actual interpreter prefixes/configuration, imported module paths,
+wheel-cache/source paths, raw runtime commands and their working directories.
+It records the run/attempt, PR event head separately from the checkout commit
+and tree, private real directories, ordered stages and raw command hashes.
+Cross-case path reuse or incomplete evidence is rejected. This scheduling
+change needs fresh exact-head and subsequent main results; prior passing
+results and the published b7 tag do not validate a new checkout.
+
 The target probe records expected and actual OS, CPU, Python implementation,
 version and ABI before rejecting any mismatch. All three macOS 15 ARM targets
 explicitly select this stable toolchain through process-level `DEVELOPER_DIR`
