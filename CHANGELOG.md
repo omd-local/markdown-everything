@@ -3,6 +3,40 @@
 All notable changes are documented here. Version numbers follow Semantic
 Versioning and Python's beta-version convention.
 
+## 0.3.0b7 - 2026-12-30
+
+### Fixed
+
+- Keep optional local HTML math detection from rejecting input that the existing
+  converter accepts. The two known standard-library marked-section parser
+  refusals fall back to the unchanged original input, including after partial
+  math detection. Conversion still runs once; unrelated parser assertions and
+  converter, process-start or output-write failures continue to surface.
+- Pin conversion extras and the Homebrew release recipe to the identified
+  `13.0.0+omd.1` Pillow source backport of the official fix for
+  CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9. Preserve the raw audit reports and public
+  Pillow baseline, and require exact source, frozen wheel, installed payload and
+  loaded-extension proofs plus the upstream regression and image-format checks.
+  This is a temporary downstream build, not an official Pillow release or a
+  claim that the raw version-based scan is clean; its review expires on
+  2027-01-13 UTC.
+
+### Testing and compatibility
+
+- Require all seven actual source-build targets and both complete conversion
+  profiles before the existing dependency-audit and wheel gates pass: Ubuntu x64
+  with Python 3.11–3.13; macOS 27 ARM with Python 3.11 and 3.13, explicitly using
+  Xcode 27.1/build 27A9275 and SDK 27.0; macOS 26 ARM with Python 3.12; and
+  macOS 15 Intel with Python 3.12. These ARM targets replace macOS 15 jobs after
+  runner-capacity cancellations. Actual OS, CPU, Python implementation/version,
+  ABI and selected toolchain are recorded and checked. This does not establish
+  current macOS 15 ARM compatibility for any of these Python versions.
+- Protocol v1, enrich-note schema v1 and the dependency-free Python 3.10 core
+  remain unchanged; optional document converters require Python 3.11 or newer.
+  Existing Home installations need an explicit Engine upgrade and **Check again**;
+  updating Home alone does not update Engine dependencies. Native Obsidian
+  rendering and general table fidelity remain separate acceptance work.
+
 ## 0.3.0b6 - 2026-12-05
 
 ### Fixed

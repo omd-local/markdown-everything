@@ -1,8 +1,8 @@
 # Homebrew core backend release
 
-This is the maintainer route for the `0.3.0b6` public core release.
-The staged files are a release candidate, not evidence that its assets or tap
-update have been published. Users receive b6 after both are available:
+This is the maintainer route for the `0.3.0b7` core prerelease.
+Promote b7 to users after both verified release assets and the matching
+public tap update are available:
 
 ```bash
 brew install omd-local/omd/omd
@@ -17,8 +17,8 @@ omd capabilities --json
 ```
 
 Set OMD Home's executable path to the result of
-`echo "$(brew --prefix omd-local/omd/omd)/bin/omd"`. For b6, verify capabilities
-report package `0.3.0b6`, protocol `1`, `enrich_note` schema version `1`, and the
+`echo "$(brew --prefix omd-local/omd/omd)/bin/omd"`. For b7, verify capabilities
+report package `0.3.0b7`, protocol `1`, `enrich_note` schema version `1`, and the
 full public release commit in `build_revision`. Run **Check again** in Home
 after upgrading. Existing Home and Companion installations can reuse an older
 protocol-compatible Engine; they do not upgrade its dependencies automatically.
@@ -46,7 +46,7 @@ Apple-Silicon-specific. The dependency-free core supports Python 3.10; optional
 document converters require Python 3.11 or newer. The core remains dependency-free.
 The backport source identity and actual tested OS/CPU/Python ABI are distinct
 from universal platform support; retain the CI evidence for the release targets.
-b6 restores
+The earlier b6 release restored
 DeepSeek readiness with its independently reviewed disclosure; credentials,
 model validation, current disclosure and explicit per-request consent are
 still required. The maintainer confirmed real-account acceptance on 2026-12-03.
@@ -66,7 +66,7 @@ its history into the public repository.
 
 Open a protected pull request for the release files. Complete release checks,
 provider disclosure review, dependency audit, required CI and review before
-merging. Keep commit messages as Lore decision records. Include the b6 version,
+merging. Keep commit messages as Lore decision records. Include the b7 version,
 reviewed runtime changes, tests and release documentation; leave unrelated local
 changes out of the public PR.
 
@@ -77,11 +77,11 @@ private development SHA or an earlier candidate SHA is not the release identity.
 ## Build immutable wheel and source assets
 
 Use a fresh, clean public checkout at that final commit. Confirm the version
-is b6, record its full 40-character SHA, then run the required checks and build
+is b7, record its full 40-character SHA, then run the required checks and build
 both artifact types with that identity explicitly stamped:
 
 ```bash
-VERSION=0.3.0b6
+VERSION=0.3.0b7
 RELEASE_SHA="$(git rev-parse HEAD)"
 git status --short
 python -m omd.provider_disclosure
@@ -96,14 +96,14 @@ this release's wheel and source distribution.
 
 Install the wheel and source distribution separately into fresh environments
 outside any Git checkout. Leave `OMD_BUILD_REVISION` unset during installation
-and verification. Both installations must report package `0.3.0b6`, protocol
+and verification. Both installations must report package `0.3.0b7`, protocol
 v1, enrich-note schema v1, and `build_revision` equal to `RELEASE_SHA` through
 `omd capabilities --json`. This verifies that the source archive preserves its
 identity when building a new wheel, rather than borrowing another checkout's
 SHA. Verify installed entry points, disclosure and representative local
 conversion using these environments as well.
 
-Tag the same public commit as `v0.3.0b6` through the reviewed release process.
+Tag the same public commit as `v0.3.0b7` through the reviewed release process.
 Prepare `build-info.json` with the package version, full release source commit
 and artifact provenance. Upload only the verified wheel, source distribution,
 SHA-256 manifest, build information and reviewed notes to the public prerelease.
@@ -130,7 +130,7 @@ checksum calculated only from the downloaded file is not a comparison.
 
 Only after re-download verification, update the source-distribution `url` and
 `sha256` in this repository's `packaging/homebrew/omd.rb` and the public tap's
-`Formula/omd.rb`. Homebrew derives the version from `omd-0.3.0b6.tar.gz`. Use the
+`Formula/omd.rb`. Homebrew derives the version from `omd-0.3.0b7.tar.gz`. Use the
 uploaded source distribution, not GitHub's generated repository archive. Keep
 both formula copies aligned through reviewed protected PRs; do not rewrite the
 release tag to include this later checksum update.
@@ -146,7 +146,7 @@ brew audit --strict omd-local/omd/omd
 ```
 
 For a machine without an existing installation, use
-`brew install --build-from-source omd-local/omd/omd` first. Confirm the exact b6
+`brew install --build-from-source omd-local/omd/omd` first. Confirm the exact b7
 version and tagged public commit, and run the installed command outside the
 source tree. `brew test` checks package version, protocol v1, enrich-note schema v1,
 persistent release identity, disclosure schema v1, MCP shutdown, and local HTML
