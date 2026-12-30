@@ -1,10 +1,8 @@
 """Keep dependency auditing active for routine security checks and wheel builds."""
 
-import json
 import os
 import re
 import subprocess
-import sys
 import textwrap
 from pathlib import Path
 
@@ -42,24 +40,31 @@ def test_audit_profiles_cover_homebrew_and_all_declared_conversion_extras():
     assert "fail-fast: false" in audit
     assert "profile: [homebrew, all]" in audit
     assert "matrix.profile == 'homebrew'" in audit
-    assert '".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in audit
-    assert '"pillow>=13.0.0,<14"' in audit
+    assert '".[audit,test]"' in audit
+    assert '"markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in audit
+    assert 'Path("packaging/pillow-backport/manifest.json")' in audit
+    assert "#sha256=" in audit
+    assert "pillow>=13.0.0,<14" not in audit
     assert "matrix.profile == 'all'" in audit
-    assert '".[all,audit]"' in audit
+    assert '".[all,audit,test]"' in audit
     assert 'find_spec("gradio") is None' in audit
+    assert "Run the production converter regression suite" in audit
+    assert 'OMD_REQUIRE_CONVERTER_SMOKE: "1"' in audit
+    assert "run: python -m pytest -q" in audit
 
 
 def test_audit_findings_and_incomplete_coverage_cannot_be_silently_accepted():
     audit = _job("dependency-audit-profiles")
     assert "python -m pip check" in audit
-    assert "python -m pip_audit --local --skip-editable" in audit
-    assert "--format json" in audit
-    assert "--output" in audit
-    assert "skip_reason" in audit
+    assert "python scripts/audit_pillow_backport.py --profile" in audit
+    assert '--cache-dir "$PIP_CACHE_DIR"' in audit
+    assert '--output-dir "audit-evidence-${{ matrix.profile }}"' in audit
+    assert "--verify-only" not in audit
+    assert "--source-archive" not in audit
+    assert audit.index("--freeze-wheel") < audit.index("      - name: Audit every dependency")
     assert "continue-on-error" not in audit
     assert "|| true" not in audit
     assert "--ignore-vuln" not in audit
-    assert "sys.exit(1)" in audit
 
 
 def test_audit_reports_are_retained_without_granting_write_credentials():
@@ -69,7 +74,7 @@ def test_audit_reports_are_retained_without_granting_write_credentials():
     assert "persist-credentials: false" in audit
     assert "if: always()" in audit
     assert "uses: actions/upload-artifact@v4" in audit
-    assert "dependency-audit-${{ matrix.profile }}.json" in audit
+    assert "audit-evidence-${{ matrix.profile }}/" in audit
     assert "if-no-files-found: warn" in audit
     assert "retention-days: 14" in audit
 
@@ -113,56 +118,37 @@ def test_required_dependency_audit_check_rejects_any_unsuccessful_profile(result
         assert "Patched Pillow source builds did not all pass" in process.stderr
 
 
-def _validate_report(tmp_path, dependencies, profile="homebrew"):
+
+@pytest.mark.parametrize("exit_code", [0, 1, 17, 124])
+def test_audit_policy_failure_propagates_to_the_workflow(tmp_path, exit_code):
     audit = _job("dependency-audit-profiles")
-    step = audit.split("      - name: Reject incomplete audit coverage\n", 1)[1]
-    source = step.split("          python - <<'PY'\n", 1)[1].split("          PY\n", 1)[0]
-    report = tmp_path / f"dependency-audit-{profile}.json"
-    report.write_text(json.dumps({"dependencies": dependencies, "fixes": []}))
-    return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(source)],
+    step = audit.split("      - name: Audit every dependency and verify the installed backport\n", 1)[1]
+    source = step.split("        run: |\n", 1)[1].split("      - name:", 1)[0]
+    source = textwrap.dedent(source).replace("${{ matrix.profile }}", "homebrew")
+    executable = tmp_path / "python"
+    executable.write_text(f"#!/bin/sh\nexit {exit_code}\n")
+    executable.chmod(0o755)
+    process = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", source],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "PIP_CACHE_DIR": str(tmp_path / "cache")},
         cwd=tmp_path,
-        env={**os.environ, "AUDIT_PROFILE": profile},
         capture_output=True,
         text=True,
         check=False,
     )
+    assert process.returncode == exit_code
 
 
-def _audited(*names):
-    return [{"name": name, "version": "13.0.0", "vulns": []} for name in names]
-
-
-def test_coverage_check_accepts_only_the_deliberate_first_party_skip(tmp_path):
-    dependencies = _audited("markitdown", "pillow") + [
-        {"name": "omd", "skip_reason": "distribution marked as editable"}
-    ]
-    result = _validate_report(tmp_path, dependencies)
-    assert result.returncode == 0, result.stderr
-    assert "Audited 2 Python dependencies" in result.stdout
-
-
-@pytest.mark.parametrize("skipped", [
-    {"name": "unpublished-parser", "skip_reason": "not found on PyPI"},
-    {"name": "other-editable", "skip_reason": "distribution marked as editable"},
-    {"name": "omd", "skip_reason": "not found on PyPI"},
-])
-def test_coverage_check_rejects_unexpected_skips(tmp_path, skipped):
-    result = _validate_report(tmp_path, _audited("markitdown", "pillow") + [skipped])
-    assert result.returncode != 0
-    assert "Dependencies could not be audited" in result.stderr
-
-
-@pytest.mark.parametrize("dependencies,profile", [
-    ([], "homebrew"),
-    (_audited("markitdown"), "homebrew"),
-    (_audited("markitdown", "pillow"), "all"),
-])
-def test_coverage_check_rejects_empty_or_incomplete_profiles(tmp_path, dependencies, profile):
-    result = _validate_report(tmp_path, dependencies, profile)
-    assert result.returncode != 0
-
-
-def test_all_profile_requires_the_video_downloader_in_the_audit(tmp_path):
-    result = _validate_report(tmp_path, _audited("markitdown", "pillow", "yt-dlp"), "all")
-    assert result.returncode == 0, result.stderr
+def test_source_builds_verify_the_actual_installed_binary_on_every_declared_target():
+    job = _job("pillow-source-builds")
+    assert "os: [ubuntu-latest, macos-15]" in job
+    assert 'python-version: ["3.11", "3.12", "3.13"]' in job
+    assert "os: macos-15-intel" in job
+    assert "fail-fast: false" in job
+    assert "Select a fresh private wheel cache" in job
+    assert "cmp " in job
+    assert "pip install --no-deps" in job
+    assert "--freeze-wheel --verify-only --source-archive" in job
+    assert "python scripts/audit_pillow_backport.py --verify-only --source-archive" in job
+    assert "continue-on-error" not in job
+    assert "if: always()" in job

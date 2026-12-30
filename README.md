@@ -67,6 +67,9 @@ Then return to **Settings > OMD Home > Capture and processing** and run
 **Check again**. The backend supports OMD Home **0.2.2** and the **0.2.3
 candidate**, including recognition preferences, review-first enrichment, safe
 Markdown formatting, and cited vault answers. The plugin is updated separately.
+Home and Companion may reuse an older protocol-compatible Engine; they do not
+upgrade its conversion dependencies automatically. Upgrade the Engine explicitly
+before **Check again**. Calendar-only Companion installation is independent.
 Full setup: [中文指南](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.md) · [English guide](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.en.md).
 
 The [macOS CLI connection guide](docs/macos-engine.md) covers automatic
@@ -100,7 +103,14 @@ verify them, and install into a new Python environment using the
 That guide also explains optional document converters and media tools.
 
 The dependency-free core supports Python 3.10 or newer. The optional document
-converters require Python 3.11 or newer for Pillow 13; Homebrew uses Python 3.12.
+converters require Python 3.11 or newer; Homebrew uses Python 3.12. Maintained
+conversion extras pin the identified `13.0.0+omd.1` Pillow security backport by
+source URL and SHA-256. Its source build needs a compiler, Python headers and
+Pillow native image-library prerequisites; see the
+[backport policy](docs/pillow-backport.md). This GitHub Release/tap route is
+separate from PyPI, which cannot distribute this local-version package.
+Source-checkout pins reach Homebrew installations only after the matching release
+and tap update; an existing b6 environment is not patched by updating Home alone.
 A minimal wheel installation registers `omd`
 and `omd-mcp` without Python runtime dependencies. Document converters and media
 tools are optional. The `all` extra includes conversion tools, not the deferred

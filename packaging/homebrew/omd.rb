@@ -35,7 +35,9 @@ class Omd < Formula
     # normal pip resolution or document converters install without dependencies.
     runtime_packages = [
       "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2",
-      "pillow>=13.0.0,<14",
+      "pillow @ https://github.com/omd-local/markdown-everything/releases/download/" \
+      "pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz#sha256=" \
+      "12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7",
     ]
     python = formula_opt_bin("python@3.12")/"python3.12"
     system python, "-m", "pip", "--python=#{venv.root}/bin/python",
@@ -48,6 +50,10 @@ class Omd < Formula
   def caveats
     <<~EOS
       OMD's core backend is installed for OMD Home, the CLI, and MCP.
+
+      Document conversion uses the hash-pinned Pillow 13.0.0+omd.1 source
+      backport. Its build prerequisites and temporary maintenance policy are at:
+          https://github.com/omd-local/markdown-everything/blob/main/docs/pillow-backport.md
 
       In OMD Home settings, set the OMD executable path to:
           #{opt_bin}/omd
@@ -100,8 +106,25 @@ class Omd < Formula
     # Browser UI dependencies are deliberately absent from this core release.
     system libexec/"bin/python", "-c",
            "import importlib.util; assert importlib.util.find_spec('gradio') is None"
-    system libexec/"bin/python", "-c",
-           "from PIL import __version__; assert __version__.startswith('13.')"
+    system libexec/"bin/python", "-c", <<~PY
+      import importlib.metadata
+      import json
+      from urllib.parse import unquote
+      from PIL import __version__, _imaging, _imagingmath
+
+      distribution = importlib.metadata.distribution("pillow")
+      assert distribution.version == __version__ == _imaging.PILLOW_VERSION == "13.0.0+omd.1"
+      assert _imagingmath.__file__
+      origin = json.loads(distribution.read_text("direct_url.json"))
+      expected_url = (
+          "https://github.com/omd-local/markdown-everything/releases/download/"
+          "pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz"
+      )
+      assert unquote(origin["url"]) == unquote(expected_url)
+      assert origin["archive_info"]["hashes"]["sha256"] == (
+          "12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7"
+      )
+    PY
     assert_match "browser UI", shell_output("#{bin}/omd-ui --help")
     assert_match "unavailable", shell_output("#{bin}/omd-ui 2>&1", 2)
 

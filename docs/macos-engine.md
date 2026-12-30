@@ -10,6 +10,10 @@ or the **0.2.3 candidate**. Install the CLI with Homebrew below, or use the
 [Release wheel in a separate Python environment](#install-the-release-wheel-in-an-isolated-environment).
 Updating the Obsidian plugin does not update an existing CLI installation.
 The engine is a separately installed Python CLI, not a native app or `.pkg`.
+Home and Companion can reuse an older protocol-compatible Engine. Upgrade that
+Engine explicitly, then run **Check again** in Home and compare its reported
+build identity. Installing a new Home plugin alone does not patch its Python
+dependencies. Calendar-only Companion installation is independent of the Engine.
 
 Install the plugin using the [English Mac guide](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.en.md#manual-install)
 or [简体中文 Mac 指南](https://github.com/omd-local/obsidian-omd-home/blob/main/docs/getting-started-mac.md#manual-install).
@@ -84,7 +88,7 @@ Homebrew environment unchanged and does not require a pull-request artifact.
    comparison after installation. Checksums detect mismatched files; they are
    not Apple signing or notarization.
 3. Check `python3 --version`. The core CLI requires Python 3.10+; Python 3.11+
-   also supports the optional Pillow 13 document tools. If Python is missing,
+   also supports the optional Pillow document tools. If Python is missing,
    install the macOS installer from [python.org](https://www.python.org/downloads/macos/),
    finish its installer, then open a new Terminal and check again.
 4. Create a new environment. The directory below must not already contain an
@@ -112,11 +116,28 @@ or document converters. Run its `omd doctor`; for common PDF/Office/web
 conversion, install converters into the same environment:
 
 ```bash
-"$HOME/.local/share/omd/b6/bin/python" -m pip install 'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' 'pillow>=13.0.0,<14'
+"$HOME/.local/share/omd/b6/bin/python" -m pip install \
+  'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' \
+  'pillow @ https://github.com/omd-local/markdown-everything/releases/download/pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz#sha256=12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7'
 "$HOME/.local/share/omd/b6/bin/omd" doctor
 ```
 
-These converters require Python 3.11+. Install only the optional tools your
+These converters require Python 3.11+ and build the explicitly identified
+`13.0.0+omd.1` Pillow source backport. Have a C compiler, Python development
+headers and Pillow's native image-library build prerequisites available; see
+the [backport installation and verification policy](pillow-backport.md).
+The pin fails if its exact source asset is unavailable or has a different hash;
+do not replace it with an unpatched broad PyPI requirement. This is a GitHub
+Release installation route, not a public PyPI package upload.
+
+After installing or upgrading the converters, verify the installed dependency:
+
+```bash
+"$HOME/.local/share/omd/b6/bin/python" -c 'import importlib.metadata; from PIL import __version__, _imaging; assert importlib.metadata.version("pillow") == __version__ == _imaging.PILLOW_VERSION == "13.0.0+omd.1"'
+"$HOME/.local/share/omd/b6/bin/python" -m pip check
+```
+
+Install only the optional tools your
 sources require; the [README](../README.md#optional-transcription-and-ocr)
 describes OCR, media and transcription tools. Do not use `sudo pip`.
 

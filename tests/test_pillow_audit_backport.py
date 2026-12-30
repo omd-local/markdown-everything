@@ -289,3 +289,29 @@ def test_wheel_origin_must_be_unique_and_match(audit, tmp_path, mutation):
         (cache / "origin.json").write_text(json.dumps({"url": source_url, "archive_info": {"hashes": {"sha256": "b" * 64}}}))
     with pytest.raises(audit.PolicyError):
         audit.find_wheel(cache, manifest, source_url)
+
+
+def test_freeze_retains_exact_artifacts_and_refuses_overwrite(audit, tmp_path):
+    source_url = "https://example.invalid/reviewed.tar.gz"
+    manifest = {"archive": {"sha256": "a" * 64, "url": source_url}}
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    cache = tmp_path / "private-cache"
+    cache.mkdir()
+    wheel = cache / "pillow-fixed.whl"
+    wheel.write_bytes(b"exact compiled wheel bytes")
+    origin = cache / "origin.json"
+    origin.write_text(json.dumps({"url": source_url, "archive_info": {"hashes": {"sha256": "a" * 64}}}))
+    output = tmp_path / "proof"
+    identity = audit.freeze_wheel(cache, manifest_path, manifest, None, output)
+    retained = output / "retained-wheel"
+    assert (retained / wheel.name).read_bytes() == wheel.read_bytes()
+    assert (retained / "origin.json").read_bytes() == origin.read_bytes()
+    assert audit.sha256(retained / wheel.name) == identity["wheel_sha256"]
+    assert audit.sha256(retained / "origin.json") == identity["origin_sha256"]
+    assert audit.checked_wheel(cache, manifest_path, manifest, None, output)[0] == wheel
+    with pytest.raises(audit.PolicyError, match="refusing overwrite"):
+        audit.freeze_wheel(cache, manifest_path, manifest, None, output)
+    (retained / wheel.name).write_bytes(b"modified artifact copy")
+    with pytest.raises(audit.PolicyError, match="retained artifact wheel hash mismatch"):
+        audit.checked_wheel(cache, manifest_path, manifest, None, output)

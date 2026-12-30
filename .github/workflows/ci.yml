@@ -48,7 +48,19 @@ jobs:
           python -m pip check
       - name: Install optional image metadata support
         if: matrix.python-version != '3.10'
-        run: python -m pip install "pillow>=13.0.0,<14"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-dev zlib1g-dev libtiff-dev
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          archive = json.loads(Path("packaging/pillow-backport/manifest.json").read_text())["archive"]
+          pillow = f"pillow @ {archive['url']}#sha256={archive['sha256']}"
+          subprocess.run([sys.executable, "-m", "pip", "install", pillow], check=True)
+          PY
       - name: Run tests
         run: python -m pytest -q
       - name: Compile Python sources
@@ -138,66 +150,55 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
+      - name: Select a fresh private wheel cache
+        run: printf 'PIP_CACHE_DIR=%s\n' "$(mktemp -d "$RUNNER_TEMP/omd-profile-cache.XXXXXX")" >> "$GITHUB_ENV"
       - name: Install audit tooling
         run: |
           python -m pip install --upgrade "pip==26.2.1" setuptools wheel
       - name: Install Homebrew conversion profile
         if: matrix.profile == 'homebrew'
         run: |
-          python -m pip install -e ".[audit]" "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2" "pillow>=13.0.0,<14"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          archive = json.loads(Path("packaging/pillow-backport/manifest.json").read_text())["archive"]
+          pillow = f"pillow @ {archive['url']}#sha256={archive['sha256']}"
+          subprocess.run([
+              sys.executable, "-m", "pip", "install", "-e", ".[audit,test]",
+              "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2", pillow,
+          ], check=True)
+          PY
       - name: Install all declared conversion extras
         if: matrix.profile == 'all'
-        run: python -m pip install -e ".[all,audit]"
+        run: python -m pip install -e ".[all,audit,test]"
       - name: Check the resolved environment
         run: |
           python -c 'import importlib.util; assert importlib.util.find_spec("gradio") is None'
           python -m pip check
-      - name: Audit installed Python dependencies
+      - name: Freeze the installed source wheel identity
         run: |
-          python -m pip_audit --local --skip-editable --progress-spinner off --format json --output "dependency-audit-${{ matrix.profile }}.json"
-      - name: Reject incomplete audit coverage
+          mkdir -p "audit-evidence-${{ matrix.profile }}"
+          cp packaging/pillow-backport/manifest.json "audit-evidence-${{ matrix.profile }}/reviewed-manifest.json"
+          python scripts/audit_pillow_backport.py --freeze-wheel --profile "${{ matrix.profile }}" --cache-dir "$PIP_CACHE_DIR" --output-dir "audit-evidence-${{ matrix.profile }}"
+      - name: Audit every dependency and verify the installed backport
+        if: always()
+        run: |
+          python scripts/audit_pillow_backport.py --profile "${{ matrix.profile }}" --cache-dir "$PIP_CACHE_DIR" --output-dir "audit-evidence-${{ matrix.profile }}"
+      - name: Run the production converter regression suite
         env:
-          AUDIT_PROFILE: ${{ matrix.profile }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import sys
-
-          profile = os.environ["AUDIT_PROFILE"]
-          report = json.loads(Path(f"dependency-audit-{profile}.json").read_text())
-          dependencies = report["dependencies"]
-          if not isinstance(dependencies, list) or not dependencies:
-              raise RuntimeError("The audit did not report any installed dependencies")
-          skipped = [
-              dependency for dependency in dependencies
-              if "skip_reason" in dependency and not (
-                  dependency.get("name") == "omd"
-                  and dependency["skip_reason"] == "distribution marked as editable"
-              )
-          ]
-          if skipped:
-              print("Dependencies could not be audited:", json.dumps(skipped), file=sys.stderr)
-              sys.exit(1)
-          audited = {
-              dependency["name"] for dependency in dependencies
-              if "version" in dependency and isinstance(dependency.get("vulns"), list)
-          }
-          expected = {"markitdown", "pillow"}
-          if profile == "all":
-              expected.add("yt-dlp")
-          if not expected.issubset(audited):
-              raise RuntimeError(f"The audit omitted expected dependencies: {sorted(expected - audited)}")
-          print(f"Audited {len(audited)} Python dependencies for the {profile} profile")
-          PY
+          OMD_REQUIRE_CONVERTER_SMOKE: "1"
+        run: python -m pytest -q
       - name: Retain dependency audit report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: omd-python-dependency-audit-${{ matrix.profile }}
-          path: dependency-audit-${{ matrix.profile }}.json
+          path: |
+            audit-evidence-${{ matrix.profile }}/
+            !audit-evidence-${{ matrix.profile }}/*.tar.gz
           if-no-files-found: warn
           retention-days: 14
 
@@ -209,6 +210,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15]
         python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-15-intel
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -233,6 +237,9 @@ jobs:
           python packaging/pillow-backport/build_backport.py --output-dir "$RUNNER_TEMP/pillow-source"
           python packaging/pillow-backport/build_backport.py --output-dir "$RUNNER_TEMP/pillow-source-repeat"
           cmp "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" "$RUNNER_TEMP/pillow-source-repeat/pillow-13.0.0+omd.1.tar.gz"
+          mkdir -p pillow-build-evidence
+          cp "$RUNNER_TEMP/pillow-source/provenance.json" pillow-build-evidence/source-provenance.json
+          cp packaging/pillow-backport/manifest.json pillow-build-evidence/reviewed-manifest.json
       - name: Install the patched source through pip
         run: python -m pip install --no-deps "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz"
       - name: Freeze the controlled wheel identity
@@ -247,10 +254,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pillow-backport-${{ matrix.os }}-py${{ matrix.python-version }}
-          path: |
-            pillow-build-evidence/
-            ${{ runner.temp }}/pillow-source/*.tar.gz
-            ${{ runner.temp }}/pillow-source/provenance.json
+          path: pillow-build-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Retain one canonical source archive
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillow-backport-canonical-source
+          path: ${{ runner.temp }}/pillow-source/*.tar.gz
           if-no-files-found: warn
           retention-days: 30
 

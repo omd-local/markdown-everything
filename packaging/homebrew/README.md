@@ -19,12 +19,23 @@ omd capabilities --json
 Set OMD Home's executable path to the result of
 `echo "$(brew --prefix omd-local/omd/omd)/bin/omd"`. For b6, verify capabilities
 report package `0.3.0b6`, protocol `1`, `enrich_note` schema version `1`, and the
-full public release commit in `build_revision`. Refresh Home's backend check
-after upgrading. Home is released separately; installing the backend does not
+full public release commit in `build_revision`. Run **Check again** in Home
+after upgrading. Existing Home and Companion installations can reuse an older
+protocol-compatible Engine; they do not upgrade its dependencies automatically.
+Calendar-only Companion installation is independent. Home is released separately;
+installing the backend does not
 update the Home plugin.
 
 The core formula installs common PDF/Office/Web conversion dependencies,
-`yt-dlp`, FFmpeg, Tesseract, and Python 3.12. PDF conversion uses Pillow 13.
+`yt-dlp`, FFmpeg, Tesseract, and Python 3.12. The maintained conversion recipe pins
+Pillow `13.0.0+omd.1` by its dedicated GitHub source asset and SHA-256; it must
+not resolve ordinary unpatched Pillow from PyPI. The source build requires
+Pillow's native build prerequisites. See the
+[backport policy](../../docs/pillow-backport.md) and reviewed
+[source manifest](../pillow-backport/manifest.json).
+This template change does not alter an already published b6 asset or the separate
+tap. Publish and validate the matching new Engine release and tap update before
+claiming that Homebrew users receive the backport.
 It excludes Gradio and the browser UI. The separate demo's Gradio/Pillow
 compatibility fix does not restore the UI to the public core. `omd-ui --help`
 explains the change; launching `omd-ui` exits with status 2 without starting a
@@ -32,7 +43,10 @@ server. OMD Home does not require Gradio or the browser UI.
 
 Local transcription and Ollama remain optional; the MLX transcription stack is
 Apple-Silicon-specific. The dependency-free core supports Python 3.10; optional
-document converters require Python 3.11 or newer for Pillow 13. b6 restores
+document converters require Python 3.11 or newer. The core remains dependency-free.
+The backport source identity and actual tested OS/CPU/Python ABI are distinct
+from universal platform support; retain the CI evidence for the release targets.
+b6 restores
 DeepSeek readiness with its independently reviewed disclosure; credentials,
 model validation, current disclosure and explicit per-request consent are
 still required. The maintainer confirmed real-account acceptance on 2026-12-03.
@@ -136,14 +150,21 @@ For a machine without an existing installation, use
 version and tagged public commit, and run the installed command outside the
 source tree. `brew test` checks package version, protocol v1, enrich-note schema v1,
 persistent release identity, disclosure schema v1, MCP shutdown, and local HTML
-and PDF conversion. It also checks that Gradio is absent, Pillow is version 13,
+and PDF conversion. It also checks that Gradio is absent, Pillow's installed,
+runtime and compiled versions equal `13.0.0+omd.1`, its `direct_url.json` binds to
+the reviewed source URL and SHA-256,
 and `omd-ui` explains its unavailability. No Hosted AI answer request or Vault
 content is involved.
 
 Run the dependency audit against a fresh environment with the exact runtime
-packages from the formula, including common document extras and the Pillow
-security floor. Deferring the UI does not exempt conversion dependencies from
-auditing.
+packages from the formula, including common document extras and the exact
+hash-pinned Pillow source. Use a fresh private pip cache, freeze its retained
+build wheel identity, and run the [strict backport verifier](../../scripts/audit_pillow_backport.py).
+Keep the installed raw audit, public Pillow 13.0.0 baseline audit, wheel origin,
+installed-extension evidence and separate remediation decision. A local-version
+scanner skip is not a clean audit; unrelated findings, skipped dependencies,
+missing evidence or failed builds still block release. Deferring the UI does not
+exempt conversion dependencies from auditing.
 
 Review the final tap diff, required CI and source-install evidence before
 merging the protected PR. After merge, verify `brew update` and installation

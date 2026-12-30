@@ -20,6 +20,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -165,6 +166,17 @@ def freeze_wheel(cache_dir, manifest_path, manifest, source_archive, output_dir)
         "origin_sha256": sha256(origin),
         "frozen_at_utc": datetime.now(timezone.utc).isoformat(),
     }
+    # CI uploads the output directory, not the transient pip cache. Keep the
+    # exact wheel and origin beside the independent identity for later review.
+    retained = output / "retained-wheel"
+    retained.mkdir(exist_ok=False)
+    for original, destination, expected, label in (
+        (wheel, retained / wheel.name, identity["wheel_sha256"], "retained artifact wheel"),
+        (origin, retained / "origin.json", identity["origin_sha256"], "retained artifact origin"),
+    ):
+        with original.open("rb") as source, destination.open("xb") as target:
+            shutil.copyfileobj(source, target)
+        require_hash(destination, expected, label)
     # Exclusive creation prevents accidental refreezing after a failed probe.
     with identity_path.open("x", encoding="utf-8") as stream:
         json.dump(identity, stream, indent=2, sort_keys=True)
@@ -183,6 +195,9 @@ def checked_wheel(cache_dir, manifest_path, manifest, source_archive, output_dir
     require(str(wheel.resolve()) == identity.get("wheel_path"), "Frozen wheel path mismatch")
     require_hash(wheel, identity.get("wheel_sha256"), "retained wheel")
     require_hash(origin, identity.get("origin_sha256"), "wheel origin")
+    retained = Path(output_dir) / "retained-wheel"
+    require_hash(retained / wheel.name, identity.get("wheel_sha256"), "retained artifact wheel")
+    require_hash(retained / "origin.json", identity.get("origin_sha256"), "retained artifact origin")
     return wheel, identity, source_url
 
 

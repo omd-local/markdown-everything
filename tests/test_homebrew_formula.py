@@ -1,9 +1,19 @@
+import importlib.metadata
+import json
 import re
+import sys
+import textwrap
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from urllib.parse import unquote
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMULA = ROOT / "packaging" / "homebrew" / "omd.rb"
+MANIFEST = json.loads(
+    (ROOT / "packaging/pillow-backport/manifest.json").read_text(encoding="utf-8")
+)
 
 
 def test_homebrew_formula_resolves_only_core_document_dependencies():
@@ -11,7 +21,17 @@ def test_homebrew_formula_resolves_only_core_document_dependencies():
 
     assert '"#{buildpath}[ui]"' not in formula
     assert '"markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2"' in formula
-    assert '"pillow>=13.0.0,<14"' in formula
+    runtime_packages = re.search(r"runtime_packages = \[(.*?)\n    \]", formula, re.DOTALL)
+    assert runtime_packages is not None
+    pillow_requirement = re.search(
+        r'"(pillow @ [^"\n]+)"\s*\\\s*"([^"\n]+)"\s*\\\s*"([^"\n]+)"',
+        runtime_packages.group(1),
+    )
+    assert pillow_requirement is not None
+    archive = MANIFEST["archive"]
+    assert "".join(pillow_requirement.groups()) == (
+        f"pillow @ {archive['url']}#sha256={archive['sha256']}"
+    )
     assert '"--python=#{venv.root}/bin/python"' in formula
     assert '"install", "--no-compile", *runtime_packages' in formula
     assert '"#{buildpath}[all]"' not in formula
@@ -30,11 +50,58 @@ def test_homebrew_formula_checks_ui_is_deferred_without_gradio():
     formula = FORMULA.read_text(encoding="utf-8")
 
     assert "importlib.util.find_spec('gradio') is None" in formula
-    assert "from PIL import __version__; assert __version__.startswith('13.')" in formula
     assert 'shell_output("#{bin}/omd-ui --help")' in formula
     assert 'shell_output("#{bin}/omd-ui 2>&1", 2)' in formula
     assert "from omd.ui import build_app" not in formula
     assert 'if (bin/"omd-ui").exist?' not in formula
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    [None, "decoded-url", "metadata-version", "runtime-version", "compiled-version",
+     "missing-imagingmath", "source-url", "source-hash"],
+)
+def test_homebrew_installed_pillow_check_rejects_unreviewed_identity(monkeypatch, mismatch):
+    """Exercise the recipe's installed-runtime check, including its failure paths."""
+    formula = FORMULA.read_text(encoding="utf-8")
+    block = re.search(
+        r'system libexec/"bin/python", "-c", <<~PY\n(.*?)^    PY$',
+        formula,
+        re.DOTALL | re.MULTILINE,
+    )
+    assert block is not None
+    archive = MANIFEST["archive"]
+    origin = {"url": archive["url"], "archive_info": {"hashes": {"sha256": archive["sha256"]}}}
+    pillow = ModuleType("PIL")
+    pillow.__version__ = MANIFEST["version"]
+    pillow._imaging = SimpleNamespace(PILLOW_VERSION=MANIFEST["version"])
+    pillow._imagingmath = SimpleNamespace(__file__="/installed/PIL/_imagingmath.so")
+    distribution = SimpleNamespace(
+        version=MANIFEST["version"],
+        read_text=lambda filename: json.dumps(origin) if filename == "direct_url.json" else None,
+    )
+    if mismatch == "decoded-url":
+        origin["url"] = unquote(origin["url"])
+    elif mismatch == "metadata-version":
+        distribution.version = MANIFEST["base_version"]
+    elif mismatch == "runtime-version":
+        pillow.__version__ = MANIFEST["base_version"]
+    elif mismatch == "compiled-version":
+        pillow._imaging.PILLOW_VERSION = MANIFEST["base_version"]
+    elif mismatch == "missing-imagingmath":
+        pillow._imagingmath.__file__ = None
+    elif mismatch == "source-url":
+        origin["url"] = "https://example.com/unreviewed-pillow.tar.gz"
+    elif mismatch == "source-hash":
+        origin["archive_info"]["hashes"]["sha256"] = "0" * 64
+    monkeypatch.setitem(sys.modules, "PIL", pillow)
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: distribution)
+    check = compile(textwrap.dedent(block.group(1)), str(FORMULA), "exec")
+    if mismatch in (None, "decoded-url"):
+        exec(check, {})  # noqa: S102 - execute the checked-in formula's runtime check
+    else:
+        with pytest.raises(AssertionError):
+            exec(check, {})  # noqa: S102 - execute the checked-in formula's runtime check
 
 
 def test_homebrew_formula_checks_home_contract_and_persistent_build_identity():
