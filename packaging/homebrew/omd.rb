@@ -4,8 +4,8 @@ class Omd < Formula
   desc "One command. Anything (URL, doc, image, reel, podcast) to Markdown"
   homepage "https://github.com/omd-local/markdown-everything"
   # Update url + sha256 on each release. See packaging/homebrew/README.md for steps.
-  url "https://github.com/omd-local/markdown-everything/releases/download/v0.3.0b6/omd-0.3.0b6.tar.gz"
-  sha256 "6d2f8bda363ca7504ae7609b5b9c35bb6010b67f72411f4054a67fdee331e83e"
+  url "https://github.com/omd-local/markdown-everything/releases/download/v0.3.0b7/omd-0.3.0b7.tar.gz"
+  sha256 "5d9c16379fc1acbdc44655e35bdecb57422eac1522de7312d0043f8399291301"
   license "MIT"
   head "https://github.com/omd-local/markdown-everything.git", branch: "main"
 
@@ -151,13 +151,15 @@ class Omd < Formula
     pdf = +"%PDF-1.4\n"
     offsets = objects.each_with_index.map do |object, index|
       offset = pdf.bytesize
-      pdf << "#{index + 1} 0 obj\n#{object}\nendobj\n"
+      object_number = index + 1
+      pdf << "#{object_number} 0 obj\n#{object}\nendobj\n"
       offset
     end
+    object_count = objects.length + 1
     xref_offset = pdf.bytesize
-    pdf << "xref\n0 #{objects.length + 1}\n0000000000 65535 f \n"
+    pdf << "xref\n0 #{object_count}\n0000000000 65535 f \n"
     offsets.each { |offset| pdf << format("%010d 00000 n \n", offset) }
-    pdf << "trailer\n<< /Size #{objects.length + 1} /Root 1 0 R >>\n"
+    pdf << "trailer\n<< /Size #{object_count} /Root 1 0 R >>\n"
     pdf << "startxref\n#{xref_offset}\n%%EOF\n"
     (testpath/"hi.pdf").binwrite(pdf)
 

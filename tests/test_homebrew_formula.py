@@ -158,8 +158,9 @@ def test_homebrew_formula_pins_current_public_release_asset():
     assert 'version "0.3.0b3"' not in formula
     assert (
         'url "https://github.com/omd-local/markdown-everything/releases/'
-        'download/v0.3.0b6/omd-0.3.0b6.tar.gz"'
+        'download/v0.3.0b7/omd-0.3.0b7.tar.gz"'
     ) in formula
     checksum = re.search(r'^\s*sha256 "([0-9a-f]{64})"$', formula, re.MULTILINE)
     assert checksum
+    assert checksum.group(1) == "5d9c16379fc1acbdc44655e35bdecb57422eac1522de7312d0043f8399291301"
     assert "archive/refs/tags/v0.2.0.tar.gz" not in formula
