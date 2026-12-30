@@ -1,6 +1,6 @@
 <div align="center">
 
-<sub>OMD.EXE // PUBLIC BETA 0.3.0b6</sub>
+<sub>OMD.EXE // PUBLIC BETA 0.3.0b7</sub>
 
 # OMD.EXE
 
@@ -20,9 +20,11 @@ URLs into traceable Markdown that stays in folders you control.
 
 </div>
 
-**OMD 0.3.0b6 adds the tested DeepSeek disclosure fix to the backend for
-OMD Home, the command line, and MCP.** The browser UI remains outside this
-public core release. OMD Home does not require that browser UI.
+**OMD 0.3.0b7 preserves HTML conversion through a guarded math-parser fallback
+and pins the maintained Pillow security backport for optional document converters.**
+It retains the earlier b6 DeepSeek disclosure fix. The browser UI remains outside
+this public core release. OMD Home does not require that browser UI. Native Obsidian
+formula rendering and general table fidelity remain separate acceptance work.
 
 ## How conversion stays recoverable
 
@@ -61,11 +63,13 @@ echo "$(brew --prefix omd-local/omd/omd)/bin/omd"
 ```
 
 Run `omd capabilities --json` with that executable to confirm `package_version`
-is `0.3.0b6`, `protocol_version` is `1`, and `build_revision` matches the full
-source commit in the [b6 Release's build-info.json](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b6).
+is `0.3.0b7`, `protocol_version` is `1`, and `build_revision` is the full
+release commit `aa9c3b51d054ceb1fbc924c853579163d872791e` in the
+[b7 Release's build-info.json](https://github.com/omd-local/markdown-everything/releases/download/v0.3.0b7/build-info.json).
 Then return to **Settings > OMD Home > Capture and processing** and run
-**Check again**. The backend supports OMD Home **0.2.2** and the **0.2.3
-candidate**, including recognition preferences, review-first enrichment, safe
+**Check again**. The separately released public plugin is
+[OMD Home **0.2.9**](https://github.com/omd-local/obsidian-omd-home/releases/tag/0.2.9).
+The backend exposes recognition preferences, review-first enrichment, safe
 Markdown formatting, and cited vault answers. The plugin is updated separately.
 Home and Companion may reuse an older protocol-compatible Engine; they do not
 upgrade its conversion dependencies automatically. Upgrade the Engine explicitly
@@ -75,7 +79,7 @@ Full setup: [中文指南](https://github.com/omd-local/obsidian-omd-home/blob/m
 The [macOS CLI connection guide](docs/macos-engine.md) covers automatic
 discovery, Command Line Tools troubleshooting, and an
 [isolated Release-wheel installation](docs/macos-engine.md#install-the-release-wheel-in-an-isolated-environment)
-for users who manage Python themselves. Use the b6 Release rather than an
+for users who manage Python themselves. Use the b7 Release rather than an
 expiring pull-request artifact for normal installation.
 
 The command line can also convert directly or capture into an Obsidian folder:
@@ -97,7 +101,7 @@ a server. Large transcription and local-model tools remain optional.
 ### Manual install
 
 Download the wheel, `SHA256SUMS`, and `build-info.json` from the
-[b6 Release](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b6),
+[b7 Release](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b7),
 verify them, and install into a new Python environment using the
 [step-by-step guide](docs/macos-engine.md#install-the-release-wheel-in-an-isolated-environment).
 That guide also explains optional document converters and media tools.
@@ -109,6 +113,13 @@ source URL and SHA-256. Its source build needs a compiler, Python headers and
 Pillow native image-library prerequisites; see the
 [backport policy](docs/pillow-backport.md). This GitHub Release/tap route is
 separate from PyPI, which cannot distribute this local-version package.
+The temporary backport applies the
+[official Pillow fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08).
+The [final release CI](https://github.com/omd-local/markdown-everything/actions/runs/52747572767)
+and independent installation checks verify the remediated artifacts. Original
+version-based audit output is retained (`raw_audit_clean: false`); this is not
+a scanner-clean claim. The backport maintenance review expires on **2027-01-13 UTC**.
+
 Source-checkout pins reach Homebrew installations only after the matching release
 and tap update; an existing b6 environment is not patched by updating Home alone.
 A minimal wheel installation registers `omd`
@@ -138,7 +149,8 @@ provider requests. OpenAI and Anthropic disclosures were reviewed on
 states that API context caching is enabled by default, unused per-user disk
 cache usually clears within hours to days, and the reviewed sources do not
 publish complete API retention or storage-location rules. OMD does not claim
-zero retention. Upgrade older installations to b6 before using DeepSeek.
+zero retention. This disclosure fix first shipped in b6; use the current b7
+Release when upgrading an older installation.
 See the [official sources and review boundaries](docs/provider-disclosure-maintenance.md).
 
 `omd capabilities --json` reports current disclosure readiness without reading

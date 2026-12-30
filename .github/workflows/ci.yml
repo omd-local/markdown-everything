@@ -212,14 +212,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, xcode-27]
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
-        exclude:
-          - os: xcode-27
-            python-version: "3.12"
         include:
-          - os: macos-26
-            python-version: "3.12"
           - os: macos-15-intel
             python-version: "3.12"
     steps:
@@ -227,164 +222,35 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
+        id: source_python
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Select the reviewed stable Xcode
-        if: matrix.os == 'xcode-27'
-        run: printf '%s\n' 'DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer' >> "$GITHUB_ENV"
+      - name: Initialize the source-build case
+        id: source_bootstrap
+        run: scripts/pillow_source_case.sh bootstrap "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}"
       - name: Verify the declared source-build target
-        env:
-          DECLARED_RUNNER: ${{ matrix.os }}
-          DECLARED_PYTHON: ${{ matrix.python-version }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import platform
-          from pathlib import Path
-          import sys
-          import sysconfig
-          import subprocess
-
-          runner = os.environ["DECLARED_RUNNER"]
-          requested_python = os.environ["DECLARED_PYTHON"]
-          targets = {
-              "ubuntu-latest": {"system": "Linux", "cpu": "x86_64", "macos_major": None},
-              "xcode-27": {
-                  "system": "Darwin", "cpu": "arm64", "macos_major": "27",
-                  "toolchain": {
-                      "developer_dir": "/Applications/Xcode_27.1.app/Contents/Developer",
-                      "xcode_version": "27.1", "xcode_build": "27A9275", "sdk_version": "27.0",
-                  },
-              },
-              "macos-26": {"system": "Darwin", "cpu": "arm64", "macos_major": "26"},
-              "macos-15-intel": {"system": "Darwin", "cpu": "x86_64", "macos_major": "15"},
-          }
-          actual = {
-              "system": platform.system(),
-              "os": platform.platform(),
-              "cpu": platform.machine(),
-              "macos_version": platform.mac_ver()[0],
-              "linux_release": platform.freedesktop_os_release() if platform.system() == "Linux" else None,
-              "implementation": platform.python_implementation(),
-              "python_version": platform.python_version(),
-              "python": sys.version,
-              "python_minor": list(sys.version_info[:2]),
-              "abi": sysconfig.get_config_var("SOABI"),
-          }
-          if runner == "xcode-27":
-              toolchain = {"developer_dir": os.environ.get("DEVELOPER_DIR")}
-              commands = {
-                  "xcode": ["xcodebuild", "-version"],
-                  "sdk_version": ["xcrun", "--sdk", "macosx", "--show-sdk-version"],
-                  "sdk_path": ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
-                  "clang_path": ["xcrun", "--find", "clang"],
-                  "clang_version": ["xcrun", "clang", "--version"],
-              }
-              for name, argv in commands.items():
-                  try:
-                      result = subprocess.run(argv, capture_output=True, text=True, check=False)
-                      record = {"argv": argv, "returncode": result.returncode,
-                                "stdout": result.stdout, "stderr": result.stderr}
-                  except OSError as error:
-                      record = {"argv": argv, "returncode": None, "stdout": "", "stderr": str(error)}
-                  toolchain[name] = record
-              actual["toolchain"] = toolchain
-          proof = {"declared_runner": runner, "declared_python": requested_python,
-                   "expected": targets.get(runner), "actual": actual}
-          output = Path("pillow-build-evidence/execution-target.json")
-          output.parent.mkdir(exist_ok=True)
-          with output.open("x") as stream:
-              json.dump(proof, stream, indent=2)
-              stream.write("\n")
-          print(json.dumps(proof, indent=2))
-          expected = targets.get(runner)
-          if expected is None:
-              raise SystemExit(f"Unreviewed source-build runner: {runner}")
-          requested_minor = [int(value) for value in requested_python.split(".")]
-          if (actual["implementation"] != "CPython"
-                  or actual["python_minor"] != requested_minor
-                  or actual["system"] != expected["system"]
-                  or actual["cpu"] != expected["cpu"]
-                  or (expected["macos_major"] is not None
-                      and actual["macos_version"].split(".")[0] != expected["macos_major"])):
-              raise SystemExit("Actual source-build target differs from the declared matrix target")
-          if runner == "xcode-27":
-              selected = expected["toolchain"]
-              measured = actual["toolchain"]
-              if any(measured[name]["returncode"] != 0 for name in commands):
-                  raise SystemExit("Selected Xcode toolchain probe failed; command evidence retained")
-              developer = Path(selected["developer_dir"]).resolve()
-              sdk_path = Path(measured["sdk_path"]["stdout"].strip()).resolve()
-              clang_path = Path(measured["clang_path"]["stdout"].strip()).resolve()
-              if (measured["developer_dir"] != selected["developer_dir"]
-                      or measured["xcode"]["stdout"].strip().splitlines() != [
-                          f"Xcode {selected['xcode_version']}", f"Build version {selected['xcode_build']}"]
-                      or measured["sdk_version"]["stdout"].strip() != selected["sdk_version"]
-                      or not sdk_path.is_relative_to(developer)
-                      or not clang_path.is_relative_to(developer)
-                      or not measured["clang_version"]["stdout"].strip()):
-                  raise SystemExit("Actual Xcode/SDK differs from the reviewed stable toolchain")
-          PY
+        run: scripts/pillow_source_case.sh target "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Select a fresh private wheel cache
-        run: printf 'PIP_CACHE_DIR=%s\n' "$(mktemp -d "$RUNNER_TEMP/omd-pillow-cache.XXXXXX")" >> "$GITHUB_ENV"
-      - name: Install Linux image build prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev liblcms2-dev libwebp-dev libopenjp2-7-dev
-      - name: Install macOS image build prerequisites
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_UPGRADE: "1"
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
-        run: |
-          # Reuse existing required libraries instead of upgrading unrelated
-          # optional codecs and recursively compiling CMake on Intel runners.
-          for formula in jpeg-turbo libtiff; do
-            if ! brew list --versions "$formula" >/dev/null; then
-              brew install "$formula"
-            fi
-          done
-          jpeg_root="$(brew --prefix jpeg-turbo)"
-          tiff_root="$(brew --prefix libtiff)"
-          test -r "$jpeg_root/include/jpeglib.h"
-          test -r "$jpeg_root/lib/libjpeg.dylib"
-          test -r "$tiff_root/include/tiff.h"
-          test -r "$tiff_root/lib/libtiff.dylib"
-          printf 'JPEG_ROOT=%s\nTIFF_ROOT=%s\n' "$jpeg_root" "$tiff_root" >> "$GITHUB_ENV"
-          cat > "$RUNNER_TEMP/omd-zlib-probe.c" <<'C'
-          #include <zlib.h>
-          int main(void) { return zlibVersion()[0] ? 0 : 1; }
-          C
-          xcrun clang "$RUNNER_TEMP/omd-zlib-probe.c" -lz -o "$RUNNER_TEMP/omd-zlib-probe"
-          "$RUNNER_TEMP/omd-zlib-probe"
+        run: scripts/pillow_source_case.sh cache "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
+      - name: Install native image build prerequisites
+        run: scripts/pillow_source_case.sh prerequisites "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Install isolated verification tooling
-        run: python -m pip install "pip==26.2.1" pytest pytest-timeout pytest-cov defusedxml packaging
+        run: scripts/pillow_source_case.sh tooling "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Build the reviewed source archive
-        run: |
-          python packaging/pillow-backport/build_backport.py --output-dir "$RUNNER_TEMP/pillow-source"
-          python packaging/pillow-backport/build_backport.py --output-dir "$RUNNER_TEMP/pillow-source-repeat"
-          cmp "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" "$RUNNER_TEMP/pillow-source-repeat/pillow-13.0.0+omd.1.tar.gz"
-          mkdir -p pillow-build-evidence
-          cp "$RUNNER_TEMP/pillow-source/provenance.json" pillow-build-evidence/source-provenance.json
-          cp packaging/pillow-backport/manifest.json pillow-build-evidence/reviewed-manifest.json
+        run: scripts/pillow_source_case.sh build "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Install the patched source through pip
-        run: python -m pip install --no-deps "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz"
+        run: scripts/pillow_source_case.sh install "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Freeze the controlled wheel identity
-        run: |
-          python scripts/audit_pillow_backport.py --freeze-wheel --verify-only --source-archive "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" --cache-dir "$PIP_CACHE_DIR" --output-dir pillow-build-evidence
+        run: scripts/pillow_source_case.sh freeze "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Verify the installed extension and upstream regressions
-        run: |
-          python scripts/audit_pillow_backport.py --verify-only --source-archive "$RUNNER_TEMP/pillow-source/pillow-13.0.0+omd.1.tar.gz" --cache-dir "$PIP_CACHE_DIR" --output-dir pillow-build-evidence
-          python -m pip check
+        run: scripts/pillow_source_case.sh verify "${{ matrix.os }}" "${{ matrix.python-version }}" "${{ steps.source_python.outputs.python-path }}" "${{ steps.source_bootstrap.outputs.case_root }}"
       - name: Retain source build and installed binary evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pillow-backport-${{ matrix.os }}-py${{ matrix.python-version }}
           path: pillow-build-evidence/
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 30
       - name: Retain one canonical source archive
@@ -396,8 +262,202 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  pillow-source-arm-bundle:
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        id: arm_checkout
+        with:
+          persist-credentials: false
+      - name: Select the reviewed stable macOS 15 Xcode
+        id: arm_toolchain
+        run: printf '%s\n' 'DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer' >> "$GITHUB_ENV"
+      - name: Set up ARM CPython (3.11)
+        id: arm311_python
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: arm64
+          update-environment: false
+      - name: Create isolated ARM case (3.11)
+        id: arm311_bootstrap
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_python.outcome == 'success'
+        run: scripts/pillow_source_case.sh bootstrap macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}"
+      - name: Verify the declared source-build target (3.11)
+        id: arm311_target
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_bootstrap.outcome == 'success'
+        run: scripts/pillow_source_case.sh target macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Select a fresh private wheel cache (3.11)
+        id: arm311_cache
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_target.outcome == 'success'
+        run: scripts/pillow_source_case.sh cache macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Install macOS image build prerequisites (3.11)
+        id: arm311_prerequisites
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_cache.outcome == 'success'
+        run: scripts/pillow_source_case.sh prerequisites macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Install isolated verification tooling (3.11)
+        id: arm311_tooling
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_prerequisites.outcome == 'success'
+        run: scripts/pillow_source_case.sh tooling macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Build the reviewed source archive (3.11)
+        id: arm311_build
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_tooling.outcome == 'success'
+        run: scripts/pillow_source_case.sh build macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Install the patched source through pip (3.11)
+        id: arm311_install
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_build.outcome == 'success'
+        run: scripts/pillow_source_case.sh install macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Freeze the controlled wheel identity (3.11)
+        id: arm311_freeze
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_install.outcome == 'success'
+        run: scripts/pillow_source_case.sh freeze macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Verify the installed extension and upstream regressions (3.11)
+        id: arm311_verify
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm311_freeze.outcome == 'success'
+        run: scripts/pillow_source_case.sh verify macos-15 3.11 "${{ steps.arm311_python.outputs.python-path }}" "${{ steps.arm311_bootstrap.outputs.case_root }}"
+      - name: Retain source build and installed binary evidence (3.11)
+        id: arm311_upload
+        if: always() && steps.arm311_bootstrap.outputs.case_root != '' && steps.arm311_bootstrap.outputs.evidence_dir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillow-backport-macos-15-py3.11
+          path: ${{ steps.arm311_bootstrap.outputs.evidence_dir }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Set up ARM CPython (3.12)
+        id: arm312_python
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: arm64
+          update-environment: false
+      - name: Create isolated ARM case (3.12)
+        id: arm312_bootstrap
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_python.outcome == 'success'
+        run: scripts/pillow_source_case.sh bootstrap macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}"
+      - name: Verify the declared source-build target (3.12)
+        id: arm312_target
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_bootstrap.outcome == 'success'
+        run: scripts/pillow_source_case.sh target macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Select a fresh private wheel cache (3.12)
+        id: arm312_cache
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_target.outcome == 'success'
+        run: scripts/pillow_source_case.sh cache macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Install macOS image build prerequisites (3.12)
+        id: arm312_prerequisites
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_cache.outcome == 'success'
+        run: scripts/pillow_source_case.sh prerequisites macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Install isolated verification tooling (3.12)
+        id: arm312_tooling
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_prerequisites.outcome == 'success'
+        run: scripts/pillow_source_case.sh tooling macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Build the reviewed source archive (3.12)
+        id: arm312_build
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_tooling.outcome == 'success'
+        run: scripts/pillow_source_case.sh build macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Install the patched source through pip (3.12)
+        id: arm312_install
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_build.outcome == 'success'
+        run: scripts/pillow_source_case.sh install macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Freeze the controlled wheel identity (3.12)
+        id: arm312_freeze
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_install.outcome == 'success'
+        run: scripts/pillow_source_case.sh freeze macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Verify the installed extension and upstream regressions (3.12)
+        id: arm312_verify
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm312_freeze.outcome == 'success'
+        run: scripts/pillow_source_case.sh verify macos-15 3.12 "${{ steps.arm312_python.outputs.python-path }}" "${{ steps.arm312_bootstrap.outputs.case_root }}"
+      - name: Retain source build and installed binary evidence (3.12)
+        id: arm312_upload
+        if: always() && steps.arm312_bootstrap.outputs.case_root != '' && steps.arm312_bootstrap.outputs.evidence_dir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillow-backport-macos-15-py3.12
+          path: ${{ steps.arm312_bootstrap.outputs.evidence_dir }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Set up ARM CPython (3.13)
+        id: arm313_python
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: arm64
+          update-environment: false
+      - name: Create isolated ARM case (3.13)
+        id: arm313_bootstrap
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_python.outcome == 'success'
+        run: scripts/pillow_source_case.sh bootstrap macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}"
+      - name: Verify the declared source-build target (3.13)
+        id: arm313_target
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_bootstrap.outcome == 'success'
+        run: scripts/pillow_source_case.sh target macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Select a fresh private wheel cache (3.13)
+        id: arm313_cache
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_target.outcome == 'success'
+        run: scripts/pillow_source_case.sh cache macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Install macOS image build prerequisites (3.13)
+        id: arm313_prerequisites
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_cache.outcome == 'success'
+        run: scripts/pillow_source_case.sh prerequisites macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Install isolated verification tooling (3.13)
+        id: arm313_tooling
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_prerequisites.outcome == 'success'
+        run: scripts/pillow_source_case.sh tooling macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Build the reviewed source archive (3.13)
+        id: arm313_build
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_tooling.outcome == 'success'
+        run: scripts/pillow_source_case.sh build macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Install the patched source through pip (3.13)
+        id: arm313_install
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_build.outcome == 'success'
+        run: scripts/pillow_source_case.sh install macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Freeze the controlled wheel identity (3.13)
+        id: arm313_freeze
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_install.outcome == 'success'
+        run: scripts/pillow_source_case.sh freeze macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Verify the installed extension and upstream regressions (3.13)
+        id: arm313_verify
+        if: always() && steps.arm_checkout.outcome == 'success' && steps.arm_toolchain.outcome == 'success' && steps.arm313_freeze.outcome == 'success'
+        run: scripts/pillow_source_case.sh verify macos-15 3.13 "${{ steps.arm313_python.outputs.python-path }}" "${{ steps.arm313_bootstrap.outputs.case_root }}"
+      - name: Retain source build and installed binary evidence (3.13)
+        id: arm313_upload
+        if: always() && steps.arm313_bootstrap.outputs.case_root != '' && steps.arm313_bootstrap.outputs.evidence_dir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillow-backport-macos-15-py3.13
+          path: ${{ steps.arm313_bootstrap.outputs.evidence_dir }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Require all three isolated ARM cases
+        if: always()
+        env:
+          ARM311_RESULTS: "${{ steps.arm311_python.outcome }} ${{ steps.arm311_bootstrap.outcome }} ${{ steps.arm311_target.outcome }} ${{ steps.arm311_cache.outcome }} ${{ steps.arm311_prerequisites.outcome }} ${{ steps.arm311_tooling.outcome }} ${{ steps.arm311_build.outcome }} ${{ steps.arm311_install.outcome }} ${{ steps.arm311_freeze.outcome }} ${{ steps.arm311_verify.outcome }} ${{ steps.arm311_upload.outcome }}"
+          ARM312_RESULTS: "${{ steps.arm312_python.outcome }} ${{ steps.arm312_bootstrap.outcome }} ${{ steps.arm312_target.outcome }} ${{ steps.arm312_cache.outcome }} ${{ steps.arm312_prerequisites.outcome }} ${{ steps.arm312_tooling.outcome }} ${{ steps.arm312_build.outcome }} ${{ steps.arm312_install.outcome }} ${{ steps.arm312_freeze.outcome }} ${{ steps.arm312_verify.outcome }} ${{ steps.arm312_upload.outcome }}"
+          ARM313_RESULTS: "${{ steps.arm313_python.outcome }} ${{ steps.arm313_bootstrap.outcome }} ${{ steps.arm313_target.outcome }} ${{ steps.arm313_cache.outcome }} ${{ steps.arm313_prerequisites.outcome }} ${{ steps.arm313_tooling.outcome }} ${{ steps.arm313_build.outcome }} ${{ steps.arm313_install.outcome }} ${{ steps.arm313_freeze.outcome }} ${{ steps.arm313_verify.outcome }} ${{ steps.arm313_upload.outcome }}"
+        run: |
+          for result in "$ARM311_RESULTS" "$ARM312_RESULTS" "$ARM313_RESULTS"; do
+            read -r -a outcomes <<< "$result"
+            if [ "${#outcomes[@]}" -ne 11 ]; then
+              printf 'An ARM case is missing a required stage outcome.\n' >&2
+              exit 1
+            fi
+            for outcome in "${outcomes[@]}"; do
+              if [ "$outcome" != "success" ]; then
+                printf 'An ARM case stage did not succeed (%s).\n' "$outcome" >&2
+                exit 1
+              fi
+            done
+          done
+
   dependency-audit:
-    needs: [dependency-audit-profiles, pillow-source-builds]
+    needs: [dependency-audit-profiles, pillow-source-builds, pillow-source-arm-bundle]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -406,6 +466,7 @@ jobs:
         env:
           AUDIT_RESULT: ${{ needs['dependency-audit-profiles'].result }}
           PILLOW_BUILD_RESULT: ${{ needs['pillow-source-builds'].result }}
+          ARM_BUILD_RESULT: ${{ needs['pillow-source-arm-bundle'].result }}
         run: |
           if [ "$AUDIT_RESULT" != "success" ]; then
             printf 'Dependency audit profiles did not all pass (%s).\n' "$AUDIT_RESULT" >&2
@@ -413,5 +474,9 @@ jobs:
           fi
           if [ "$PILLOW_BUILD_RESULT" != "success" ]; then
             printf 'Patched Pillow source builds did not all pass (%s).\n' "$PILLOW_BUILD_RESULT" >&2
+            exit 1
+          fi
+          if [ "$ARM_BUILD_RESULT" != "success" ]; then
+            printf 'Bundled ARM source builds did not all pass (%s).\n' "$ARM_BUILD_RESULT" >&2
             exit 1
           fi

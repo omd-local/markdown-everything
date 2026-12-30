@@ -5,8 +5,9 @@ open without OMD installed. Capture, engine-backed AI and note enrichment use
 an independently installed OMD command-line backend. The plugin detects that
 backend; it does not run Homebrew or install system tools for you.
 
-Use **OMD 0.3.0b6** for Capture and optional DeepSeek with OMD Home **0.2.2**
-or the **0.2.3 candidate**. Install the CLI with Homebrew below, or use the
+Use **OMD 0.3.0b7** for Capture and optional DeepSeek. The separately released
+public plugin is [OMD Home **0.2.9**](https://github.com/omd-local/obsidian-omd-home/releases/tag/0.2.9).
+Install the CLI with Homebrew below, or use the
 [Release wheel in a separate Python environment](#install-the-release-wheel-in-an-isolated-environment).
 Updating the Obsidian plugin does not update an existing CLI installation.
 The engine is a separately installed Python CLI, not a native app or `.pkg`.
@@ -40,10 +41,11 @@ omd capabilities --json
 omd doctor
 ```
 
-The capability response should report `package_version` as `0.3.0b6`,
+The capability response should report `package_version` as `0.3.0b7`,
 `protocol_version` as `1`, and `enrich_note.supported` as `true`. Compare its full
-40-character `build_revision` with the source commit in the
-[b6 Release's build-info.json](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b6).
+40-character `build_revision` with the release commit
+`aa9c3b51d054ceb1fbc924c853579163d872791e` in the
+[b7 Release's build-info.json](https://github.com/omd-local/markdown-everything/releases/download/v0.3.0b7/build-info.json).
 Local AI also uses `local_ollama_transport.version` equal to `1`.
 `omd doctor` lists installed and missing optional tools; install only the tools
 needed for the sources you plan to capture. The existing
@@ -68,20 +70,22 @@ optional converters for users who manage their own environment.
 OMD Home uses the selected executable directly. Installing the CLI does not
 require enabling the deferred browser UI. OCR, transcription and local models
 are optional and have their own readiness checks.
+Native Obsidian formula rendering and general table fidelity remain separate
+acceptance work.
 
 ## Install the Release wheel in an isolated environment
 
 Use this alternative if you manage Python yourself. It leaves an existing
 Homebrew environment unchanged and does not require a pull-request artifact.
 
-1. Open the [OMD 0.3.0b6 Release](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b6).
-   Download **omd-0.3.0b6-py3-none-any.whl**, **SHA256SUMS**, and
-   **build-info.json** into one folder. `omd-0.3.0b6.tar.gz` is the source
+1. Open the [OMD 0.3.0b7 Release](https://github.com/omd-local/markdown-everything/releases/tag/v0.3.0b7).
+   Download **omd-0.3.0b7-py3-none-any.whl**, **SHA256SUMS**, and
+   **build-info.json** into one folder. `omd-0.3.0b7.tar.gz` is the source
    distribution; it is not needed for the wheel installation.
 2. In Terminal, enter that folder and verify the downloaded files:
 
    ```bash
-   shasum -a 256 -c <(grep -E ' (omd-0.3.0b6-py3-none-any.whl|build-info.json)$' SHA256SUMS)
+   shasum -a 256 -c <(grep -E ' (omd-0.3.0b7-py3-none-any.whl|build-info.json)$' SHA256SUMS)
    ```
 
    Both files must report `OK`. Retain `build-info.json` for the source commit
@@ -96,30 +100,30 @@ Homebrew environment unchanged and does not require a pull-request artifact.
    Replace the wheel path with the extracted wheel's absolute path:
 
    ```bash
-   python3 -m venv "$HOME/.local/share/omd/b6"
-   "$HOME/.local/share/omd/b6/bin/python" -m pip install "/absolute/path/omd-0.3.0b6-py3-none-any.whl"
-   "$HOME/.local/share/omd/b6/bin/omd" --version
-   "$HOME/.local/share/omd/b6/bin/omd" capabilities --json
+   python3 -m venv "$HOME/.local/share/omd/b7"
+   "$HOME/.local/share/omd/b7/bin/python" -m pip install "/absolute/path/omd-0.3.0b7-py3-none-any.whl"
+   "$HOME/.local/share/omd/b7/bin/omd" --version
+   "$HOME/.local/share/omd/b7/bin/omd" capabilities --json
    ```
 
-   Expect `omd 0.3.0b6`, `protocol_version: 1`, and `build_revision` matching
+   Expect `omd 0.3.0b7`, `protocol_version: 1`, and `build_revision` matching
    the Release's full source commit. A different revision means you are checking
    a different build; resolve that before connecting the plugin.
 5. Return to **Settings > OMD Home > Capture and processing > Advanced OMD paths**.
    Set the OMD executable override to the absolute path of
-   `~/.local/share/omd/b6/bin/omd` (expand `~` to your home directory).
+   `~/.local/share/omd/b7/bin/omd` (expand `~` to your home directory).
    If a Python override is needed, use that environment's `bin/python`.
-   Run **Check again** and confirm b6.
+   Run **Check again** and confirm b7.
 
 The wheel contains the core CLI and its license, not Python, OCR, transcription
 or document converters. Run its `omd doctor`; for common PDF/Office/web
 conversion, install converters into the same environment:
 
 ```bash
-"$HOME/.local/share/omd/b6/bin/python" -m pip install \
+"$HOME/.local/share/omd/b7/bin/python" -m pip install \
   'markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.6,<0.2' \
   'pillow @ https://github.com/omd-local/markdown-everything/releases/download/pillow-13.0.0-omd.1/pillow-13.0.0%2Bomd.1.tar.gz#sha256=12917bf554d268cf89e303dfe7104731a868475fc90495386e333250b8f845f7'
-"$HOME/.local/share/omd/b6/bin/omd" doctor
+"$HOME/.local/share/omd/b7/bin/omd" doctor
 ```
 
 These converters require Python 3.11+ and build the explicitly identified
@@ -129,12 +133,18 @@ the [backport installation and verification policy](pillow-backport.md).
 The pin fails if its exact source asset is unavailable or has a different hash;
 do not replace it with an unpatched broad PyPI requirement. This is a GitHub
 Release installation route, not a public PyPI package upload.
+The temporary backport applies the
+[official Pillow fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08).
+The [final release CI](https://github.com/omd-local/markdown-everything/actions/runs/52747572767)
+and independent installation checks verify the remediated artifacts while
+retaining the original version-based audit (`raw_audit_clean: false`). This is
+not a scanner-clean claim. The backport maintenance review expires on **2027-01-13 UTC**.
 
 After installing or upgrading the converters, verify the installed dependency:
 
 ```bash
-"$HOME/.local/share/omd/b6/bin/python" -c 'import importlib.metadata; from PIL import __version__, _imaging; assert importlib.metadata.version("pillow") == __version__ == _imaging.PILLOW_VERSION == "13.0.0+omd.1"'
-"$HOME/.local/share/omd/b6/bin/python" -m pip check
+"$HOME/.local/share/omd/b7/bin/python" -c 'import importlib.metadata; from PIL import __version__, _imaging; assert importlib.metadata.version("pillow") == __version__ == _imaging.PILLOW_VERSION == "13.0.0+omd.1"'
+"$HOME/.local/share/omd/b7/bin/python" -m pip check
 ```
 
 Install only the optional tools your
@@ -143,7 +153,7 @@ describes OCR, media and transcription tools. Do not use `sudo pip`.
 
 ## Enable DeepSeek only when needed
 
-After **Check again** confirms b6, select DeepSeek in OMD Home and follow its
+After **Check again** confirms b7, select DeepSeek in OMD Home and follow its
 credential setup. The capabilities response reports DeepSeek disclosure
 `status: "ready"`, `reviewed_on: "2026-11-18"`, and
 `expires_on: "2027-02-16"` while that review remains current. An expired review

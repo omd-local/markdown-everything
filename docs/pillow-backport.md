@@ -36,29 +36,80 @@ tags. It establishes only those tested targets; source distribution alone does
 not prove all operating systems or architectures work.
 
 The seven required source-build targets are Ubuntu x64/Python 3.11–3.13,
-macOS 27 ARM/Python 3.11 and 3.13 (`xcode-27`), macOS 26 ARM/Python 3.12,
-and macOS 15 Intel/Python 3.12. The macOS 15 ARM jobs and their bounded
-retries were cancelled before runner allocation without executing any step.
-Those records remain evidence of hosting capacity failures, not successful
-builds. Replacement targets must complete the same source, installed-binary,
-regression and codec checks; all seven targets and both production profiles
-still block the existing required audit gate until they actually pass.
+macOS 15 ARM/Python 3.11–3.13, and macOS 15 Intel/Python 3.12. The current
+matrix does not establish macOS 26 or 27 ARM source-build coverage. Earlier
+macOS 15 allocations and retries, and a later `xcode-27`/Python 3.13
+allocation and its retry, failed before any step executed. Those capacity
+failures remain failed historical records.
+
+On [the subsequent 4a6c run's second attempt](https://github.com/omd-local/markdown-everything/actions/runs/52778334990/attempts/2),
+macOS 15 ARM/Python 3.13 actually passed. The `xcode-27`/Python 3.11 and
+macOS 26 ARM/Python 3.12 jobs both ended cancelled with official notices that
+a hosted runner was not acquired, no runner allocation and no executed steps.
+Only the macOS 26 job also carried an ARM capacity notice. Those two failed
+allocations are replaced by macOS 15 ARM/Python 3.11 and 3.12; the successful
+Python 3.13 target remains. Every new head must pass all seven source targets
+and both production profiles through the same source, installed-binary,
+regression, codec and audit checks. Earlier results do not substitute for
+current-head evidence.
+
+The [0fd run](https://github.com/omd-local/markdown-everything/actions/runs/52788785583)
+subsequently failed all three macOS 15 ARM allocations before any runner or
+step was assigned. Each had the official hosted-runner-not-acquired failure
+and an ARM capacity notice. Its six dependency proofs and separate canonical
+source artifact do not establish the missing three ARM results.
+
+CI now schedules the three ARM ABI cases sequentially on one hosted macOS 15
+runner, with a separate explicit setup-python executable, private venv without
+system packages, cache, source/repeat builds and evidence directory per case.
+This is one shared host, not three independent host samples. Ubuntu and Intel
+keep their existing single-case environments; both production profiles keep
+their full audits. Fourteen jobs still cover seven source cases and two
+production profiles, yielding nine independently checked dependency proofs.
+The canonical source archive and PR wheel are additional artifacts.
+
+Each ARM case retains a 25-minute total deadline across its visible stages;
+the bundle has 100 minutes for all three cases plus setup and uploads. A timed
+out command terminates its process group and records a failed outcome. A case
+failure does not suppress later independent cases, but the bundle, stable
+dependency aggregate and wheel gate reject any failed, skipped, cancelled or
+missing case/stage/upload. Runner loss or whole-job cancellation can prevent
+later execution and therefore fails the complete proof requirement.
+
+Each successful ARM artifact includes `case-boundary.json`, cross-checked
+against actual interpreter prefixes/configuration, imported module paths,
+wheel-cache/source paths, raw runtime commands and their working directories.
+It records the run/attempt, PR event head separately from the checkout commit
+and tree, private real directories, ordered stages and raw command hashes.
+Cross-case path reuse or incomplete evidence is rejected. This scheduling
+change needs fresh exact-head and subsequent main results; prior passing
+results and the published b7 tag do not validate a new checkout.
+
+Source-proof uploads include hidden files within each existing generated
+evidence directory, including pytest cache metadata named by the complete
+inventory. Upload scope does not extend to the checkout or home directory;
+the independent inventory and hash checks still reject missing evidence.
 
 The target probe records expected and actual OS, CPU, Python implementation,
-version and ABI before rejecting any mismatch. On `xcode-27`, every subsequent
-build step explicitly selects `/Applications/Xcode_27.1.app/Contents/Developer`
-through `DEVELOPER_DIR`, without changing the global Xcode selection. Before
-validation, evidence retains every toolchain command's arguments, exit status,
-stdout and stderr. Acceptance requires Xcode 27.1/build 27A9275, SDK 27.0, and
-SDK/compiler paths belonging to the selected developer directory; a different
-stable version or release candidate is not implicitly accepted. This selection
-comes from the [reviewed immutable runner image manifest](https://github.com/actions/runner-images/blob/f4a4cde3482c9e05ed4015515fbce0767e404fa9/images/macos/xcode-27-arm64-Readme.md).
-The exact `xcode-27` label is added to actionlint's known-label configuration;
-unknown runner labels remain rejected.
+version and ABI before rejecting any mismatch. All three macOS 15 ARM targets
+explicitly select this stable toolchain through process-level `DEVELOPER_DIR`
+for every subsequent build step, without changing the global Xcode selection:
 
-New macOS 26/27 results do not establish macOS 15 ARM compatibility on any of
-these Python versions. Historical macOS 15 results remain historical evidence;
-local macOS 27 results add coverage only for their actual local target.
+| Target | Developer directory | Required Xcode/build | Required SDK |
+| --- | --- | --- | --- |
+| `macos-15` ARM/Python 3.11–3.13 | `/Applications/Xcode_16.4.app/Contents/Developer` | 16.4 / 16F6 | 15.5 |
+
+Before validation, evidence retains every toolchain command's arguments, exit
+status, stdout and stderr. Missing or failed commands and SDK/compiler paths
+outside the selected developer directory reject the target. A different stable
+version or release candidate is not implicitly accepted. The macOS 15 selection
+uses the [reviewed immutable official runner image blob](https://api.github.com/repos/actions/runner-images/git/blobs/2aeb60782215315baafe27fa1fee83e036049300).
+Ubuntu and macOS 15 Intel targets do not inherit the ARM toolchain selection.
+
+Passing new-head jobs establish only their actually recorded OS, Python and ABI
+combinations. Older macOS 15/26/27 and local results remain historical evidence
+for their actual targets and heads; they do not establish the current matrix's
+coverage or add current macOS 26/27 ARM coverage.
 
 The mandatory image checks cover PNG, JPEG, TIFF, GIF and BMP and require native
 JPEG, zlib and libtiff support. macOS CI reuses installed required libraries and
