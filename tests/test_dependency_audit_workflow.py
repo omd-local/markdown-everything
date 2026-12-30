@@ -4,7 +4,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 import textwrap
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -142,9 +144,33 @@ def test_audit_policy_failure_propagates_to_the_workflow(tmp_path, exit_code):
 
 def test_source_builds_verify_the_actual_installed_binary_on_every_declared_target():
     job = _job("pillow-source-builds")
-    assert "os: [ubuntu-latest, macos-15]" in job
-    assert 'python-version: ["3.11", "3.12", "3.13"]' in job
-    assert "os: macos-15-intel" in job
+    matrix = job.split("      matrix:\n", 1)[1].split("    steps:\n", 1)[0]
+    axes = {}
+    for name in ("os", "python-version"):
+        match = re.search(rf"^        {name}: \[([^\]]+)\]$", matrix, re.MULTILINE)
+        assert match is not None, f"Missing source-build matrix axis: {name}"
+        axes[name] = [value.strip().strip('"') for value in match.group(1).split(",")]
+        assert len(axes[name]) == len(set(axes[name]))
+    targets = set(product(axes["os"], axes["python-version"]))
+    for name in ("exclude", "include"):
+        match = re.search(rf"^        {name}:\n((?:          .*\n)+)", matrix, re.MULTILINE)
+        declared_rows = [] if match is None else re.findall(
+            r'^          - os: ([\w-]+)\n            python-version: "([^"]+)"$',
+            match.group(1), re.MULTILINE,
+        )
+        rows = set(declared_rows)
+        assert len(declared_rows) == len(rows)
+        if name == "exclude":
+            assert rows <= targets
+            targets.difference_update(rows)
+        else:
+            assert not rows & targets
+            targets.update(rows)
+    assert targets == {
+        ("ubuntu-latest", "3.11"), ("ubuntu-latest", "3.12"), ("ubuntu-latest", "3.13"),
+        ("macos-15", "3.11"), ("macos-15", "3.13"),
+        ("macos-26", "3.12"), ("macos-15-intel", "3.12"),
+    }
     assert "fail-fast: false" in job
     assert "Select a fresh private wheel cache" in job
     assert "cmp " in job
@@ -153,6 +179,76 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
     assert "python scripts/audit_pillow_backport.py --verify-only --source-archive" in job
     assert "continue-on-error" not in job
     assert "if: always()" in job
+
+
+@pytest.mark.parametrize("runner,requested,system,cpu,macos,actual", [
+    ("ubuntu-latest", "3.11", "Linux", "x86_64", "", "3.11"),
+    ("ubuntu-latest", "3.12", "Linux", "x86_64", "", "3.12"),
+    ("ubuntu-latest", "3.13", "Linux", "x86_64", "", "3.13"),
+    ("macos-15", "3.11", "Darwin", "arm64", "15.8.3", "3.11"),
+    ("macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13"),
+    ("macos-26", "3.12", "Darwin", "arm64", "26.2", "3.12"),
+    ("macos-15-intel", "3.12", "Darwin", "x86_64", "15.8.3", "3.12"),
+])
+def test_source_build_target_probe_records_every_actual_target(tmp_path, runner, requested, system, cpu, macos, actual):
+    result, proof = _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual)
+    assert result.returncode == 0, result.stderr
+    assert proof["declared_runner"] == runner
+    assert proof["declared_python"] == requested
+    assert proof["actual"]["system"] == system
+    assert proof["actual"]["cpu"] == cpu
+    assert proof["actual"]["macos_version"] == macos
+    assert proof["actual"]["implementation"] == "CPython"
+    assert proof["actual"]["python_version"] == actual + ".10"
+    assert "abi" in proof["actual"]
+    if system == "Linux":
+        assert proof["actual"]["linux_release"] == {"ID": "probe-linux", "VERSION_ID": "42"}
+
+
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize("change", [
+    {"system": "Linux"}, {"cpu": "x86_64"}, {"macos": "15.8.3"},
+    {"actual": "3.13"}, {"implementation": "PyPy"}, {"runner": "unreviewed-runner"},
+])
+def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(tmp_path, optimized, change):
+    arguments = {"runner": "macos-26", "requested": "3.12", "system": "Darwin", "cpu": "arm64", "macos": "26.2", "actual": "3.12"}
+    arguments.update(change)
+    result, proof = _run_source_target_probe(tmp_path, optimized=optimized, **arguments)
+    assert result.returncode != 0
+    assert proof["declared_runner"] == arguments["runner"]
+    assert proof["actual"]["system"] == arguments["system"]
+    assert proof["actual"]["cpu"] == arguments["cpu"]
+    assert proof["actual"]["macos_version"] == arguments["macos"]
+
+
+def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual, implementation="CPython", optimized=False):
+    job = _job("pillow-source-builds")
+    step_name = "      - name: Verify the declared source-build target\n"
+    assert step_name in job
+    step = job.split(step_name, 1)[1].split("      - name:", 1)[0]
+    assert 'DECLARED_RUNNER: ${{ matrix.os }}' in step
+    assert 'DECLARED_PYTHON: ${{ matrix.python-version }}' in step
+    source = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    assert source.startswith("python - <<'PY'\n") and source.endswith("PY\n")
+    source = source.removeprefix("python - <<'PY'\n").removesuffix("PY\n")
+    prefix = f"""import platform, sys
+platform.system = lambda: {system!r}
+platform.machine = lambda: {cpu!r}
+platform.mac_ver = lambda: ({macos!r}, ('', '', ''), {cpu!r})
+platform.platform = lambda: {system + '-' + macos + '-' + cpu!r}
+platform.python_implementation = lambda: {implementation!r}
+platform.python_version = lambda: {actual + '.10'!r}
+platform.freedesktop_os_release = lambda: {{'ID': 'probe-linux', 'VERSION_ID': '42'}}
+sys.version_info = {tuple(int(value) for value in actual.split('.')) + (10, 'final', 0)!r}
+"""
+    process = subprocess.run(
+        [sys.executable, *(["-O"] if optimized else []), "-c", prefix + source],
+        env={**os.environ, "DECLARED_RUNNER": runner, "DECLARED_PYTHON": requested},
+        cwd=tmp_path, capture_output=True, text=True, check=False,
+    )
+    proof_file = tmp_path / "pillow-build-evidence" / "execution-target.json"
+    assert proof_file.is_file(), process.stderr
+    return process, json.loads(proof_file.read_text())
 
 
 @pytest.mark.parametrize("case", ["installed", "missing", "broken-library", "zlib-failure"])

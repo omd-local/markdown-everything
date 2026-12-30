@@ -35,6 +35,19 @@ The CI evidence records the actual OS, CPU, Python ABI, codec support and wheel
 tags. It establishes only those tested targets; source distribution alone does
 not prove all operating systems or architectures work.
 
+The seven required source-build targets are Ubuntu x64/Python 3.11–3.13,
+macOS 15 ARM/Python 3.11 and 3.13, macOS 26 ARM/Python 3.12, and macOS 15
+Intel/Python 3.12. The ARM/Python 3.12 runner was explicitly changed after
+macOS 15 hosted-runner allocation and its bounded retry were cancelled without
+executing any step. Those cancelled records remain evidence of the capacity
+failure, not successful builds. The replacement must complete the same source,
+installed-binary, regression and codec checks; all seven targets and both
+production profiles still block the existing required audit gate until they
+actually pass. The target probe records the expected and actual OS, CPU, Python
+implementation/version and ABI before rejecting any mismatch. A macOS 26 result
+does not establish macOS 15 ARM/Python 3.12 compatibility; local macOS 27 results
+can add coverage only for their actual local target.
+
 The mandatory image checks cover PNG, JPEG, TIFF, GIF and BMP and require native
 JPEG, zlib and libtiff support. macOS CI reuses installed required libraries and
 checks SDK zlib rather than upgrading unrelated optional libraries. JPEG2000,
