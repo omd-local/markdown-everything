@@ -212,10 +212,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest, xcode-27]
         python-version: ["3.11", "3.12", "3.13"]
         exclude:
-          - os: macos-15
+          - os: xcode-27
             python-version: "3.12"
         include:
           - os: macos-26
@@ -229,6 +229,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Select the reviewed stable Xcode
+        if: matrix.os == 'xcode-27'
+        run: printf '%s\n' 'DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Verify the declared source-build target
         env:
           DECLARED_RUNNER: ${{ matrix.os }}
@@ -241,12 +244,19 @@ jobs:
           from pathlib import Path
           import sys
           import sysconfig
+          import subprocess
 
           runner = os.environ["DECLARED_RUNNER"]
           requested_python = os.environ["DECLARED_PYTHON"]
           targets = {
               "ubuntu-latest": {"system": "Linux", "cpu": "x86_64", "macos_major": None},
-              "macos-15": {"system": "Darwin", "cpu": "arm64", "macos_major": "15"},
+              "xcode-27": {
+                  "system": "Darwin", "cpu": "arm64", "macos_major": "27",
+                  "toolchain": {
+                      "developer_dir": "/Applications/Xcode_27.1.app/Contents/Developer",
+                      "xcode_version": "27.1", "xcode_build": "27A9275", "sdk_version": "27.0",
+                  },
+              },
               "macos-26": {"system": "Darwin", "cpu": "arm64", "macos_major": "26"},
               "macos-15-intel": {"system": "Darwin", "cpu": "x86_64", "macos_major": "15"},
           }
@@ -262,6 +272,24 @@ jobs:
               "python_minor": list(sys.version_info[:2]),
               "abi": sysconfig.get_config_var("SOABI"),
           }
+          if runner == "xcode-27":
+              toolchain = {"developer_dir": os.environ.get("DEVELOPER_DIR")}
+              commands = {
+                  "xcode": ["xcodebuild", "-version"],
+                  "sdk_version": ["xcrun", "--sdk", "macosx", "--show-sdk-version"],
+                  "sdk_path": ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+                  "clang_path": ["xcrun", "--find", "clang"],
+                  "clang_version": ["xcrun", "clang", "--version"],
+              }
+              for name, argv in commands.items():
+                  try:
+                      result = subprocess.run(argv, capture_output=True, text=True, check=False)
+                      record = {"argv": argv, "returncode": result.returncode,
+                                "stdout": result.stdout, "stderr": result.stderr}
+                  except OSError as error:
+                      record = {"argv": argv, "returncode": None, "stdout": "", "stderr": str(error)}
+                  toolchain[name] = record
+              actual["toolchain"] = toolchain
           proof = {"declared_runner": runner, "declared_python": requested_python,
                    "expected": targets.get(runner), "actual": actual}
           output = Path("pillow-build-evidence/execution-target.json")
@@ -281,6 +309,22 @@ jobs:
                   or (expected["macos_major"] is not None
                       and actual["macos_version"].split(".")[0] != expected["macos_major"])):
               raise SystemExit("Actual source-build target differs from the declared matrix target")
+          if runner == "xcode-27":
+              selected = expected["toolchain"]
+              measured = actual["toolchain"]
+              if any(measured[name]["returncode"] != 0 for name in commands):
+                  raise SystemExit("Selected Xcode toolchain probe failed; command evidence retained")
+              developer = Path(selected["developer_dir"]).resolve()
+              sdk_path = Path(measured["sdk_path"]["stdout"].strip()).resolve()
+              clang_path = Path(measured["clang_path"]["stdout"].strip()).resolve()
+              if (measured["developer_dir"] != selected["developer_dir"]
+                      or measured["xcode"]["stdout"].strip().splitlines() != [
+                          f"Xcode {selected['xcode_version']}", f"Build version {selected['xcode_build']}"]
+                      or measured["sdk_version"]["stdout"].strip() != selected["sdk_version"]
+                      or not sdk_path.is_relative_to(developer)
+                      or not clang_path.is_relative_to(developer)
+                      or not measured["clang_version"]["stdout"].strip()):
+                  raise SystemExit("Actual Xcode/SDK differs from the reviewed stable toolchain")
           PY
       - name: Select a fresh private wheel cache
         run: printf 'PIP_CACHE_DIR=%s\n' "$(mktemp -d "$RUNNER_TEMP/omd-pillow-cache.XXXXXX")" >> "$GITHUB_ENV"

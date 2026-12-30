@@ -168,7 +168,7 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
             targets.update(rows)
     assert targets == {
         ("ubuntu-latest", "3.11"), ("ubuntu-latest", "3.12"), ("ubuntu-latest", "3.13"),
-        ("macos-15", "3.11"), ("macos-15", "3.13"),
+        ("xcode-27", "3.11"), ("xcode-27", "3.13"),
         ("macos-26", "3.12"), ("macos-15-intel", "3.12"),
     }
     assert "fail-fast: false" in job
@@ -185,8 +185,8 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
     ("ubuntu-latest", "3.11", "Linux", "x86_64", "", "3.11"),
     ("ubuntu-latest", "3.12", "Linux", "x86_64", "", "3.12"),
     ("ubuntu-latest", "3.13", "Linux", "x86_64", "", "3.13"),
-    ("macos-15", "3.11", "Darwin", "arm64", "15.8.3", "3.11"),
-    ("macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13"),
+    ("xcode-27", "3.11", "Darwin", "arm64", "27.0.1", "3.11"),
+    ("xcode-27", "3.13", "Darwin", "arm64", "27.0.1", "3.13"),
     ("macos-26", "3.12", "Darwin", "arm64", "26.2", "3.12"),
     ("macos-15-intel", "3.12", "Darwin", "x86_64", "15.8.3", "3.12"),
 ])
@@ -221,7 +221,47 @@ def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(t
     assert proof["actual"]["macos_version"] == arguments["macos"]
 
 
-def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual, implementation="CPython", optimized=False):
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize("change", [
+    {"developer_dir": "/Applications/Xcode_27.3_Release_Candidate.app/Contents/Developer"},
+    {"xcode": {"returncode": 0, "stdout": "Xcode 27.3\nBuild version 27C47\n", "stderr": ""}},
+    {"sdk_version": {"returncode": 0, "stdout": "27.3\n", "stderr": ""}},
+    {"sdk_path": {"returncode": 0, "stdout": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk\n", "stderr": ""}},
+    {"clang_path": {"returncode": 0, "stdout": "/Library/Developer/CommandLineTools/usr/bin/clang\n", "stderr": ""}},
+    {"xcode": {"returncode": 7, "stdout": "", "stderr": "toolchain missing\n"}},
+    {"clang_version": {"returncode": 0, "stdout": "", "stderr": ""}},
+])
+def test_xcode_target_rejects_toolchain_mismatch_after_retaining_evidence(tmp_path, optimized, change):
+    result, proof = _run_source_target_probe(
+        tmp_path, "xcode-27", "3.11", "Darwin", "arm64", "27.0.1", "3.11",
+        optimized=optimized, toolchain_change=change,
+    )
+    assert result.returncode != 0
+    assert proof["expected"]["toolchain"]["xcode_build"] == "27A9275"
+    assert proof["actual"]["toolchain"]["developer_dir"] == change.get(
+        "developer_dir", "/Applications/Xcode_27.1.app/Contents/Developer",
+    )
+    for command in ("xcode", "sdk_version", "sdk_path", "clang_path", "clang_version"):
+        assert set(proof["actual"]["toolchain"][command]) == {"argv", "returncode", "stdout", "stderr"}
+        if command in change:
+            assert proof["actual"]["toolchain"][command]["returncode"] == change[command]["returncode"]
+            assert proof["actual"]["toolchain"][command]["stdout"] == change[command]["stdout"]
+            assert proof["actual"]["toolchain"][command]["stderr"] == change[command]["stderr"]
+
+
+def test_xcode_stable_selection_applies_to_every_later_build_step():
+    job = _job("pillow-source-builds")
+    selection = job.split("      - name: Select the reviewed stable Xcode\n", 1)[1].split("      - name:", 1)[0]
+    assert "if: matrix.os == 'xcode-27'" in selection
+    assert "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" in selection
+    assert '>> "$GITHUB_ENV"' in selection
+    assert job.index("Select the reviewed stable Xcode") < job.index("Verify the declared source-build target")
+    assert "xcode-select" not in job
+    configuration = (ROOT / ".github" / "actionlint.yaml").read_text()
+    assert configuration == "self-hosted-runner:\n  labels: [xcode-27]\n"
+
+
+def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual, implementation="CPython", optimized=False, toolchain_change=None):
     job = _job("pillow-source-builds")
     step_name = "      - name: Verify the declared source-build target\n"
     assert step_name in job
@@ -231,7 +271,25 @@ def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, ac
     source = textwrap.dedent(step.split("        run: |\n", 1)[1])
     assert source.startswith("python - <<'PY'\n") and source.endswith("PY\n")
     source = source.removeprefix("python - <<'PY'\n").removesuffix("PY\n")
-    prefix = f"""import platform, sys
+    toolchain = {
+        "developer_dir": "/Applications/Xcode_27.1.app/Contents/Developer",
+        "xcode": {"returncode": 0, "stdout": "Xcode 27.1\nBuild version 27A9275\n", "stderr": ""},
+        "sdk_version": {"returncode": 0, "stdout": "27.0\n", "stderr": ""},
+        "sdk_path": {"returncode": 0, "stdout": "/Applications/Xcode_27.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk\n", "stderr": ""},
+        "clang_path": {"returncode": 0, "stdout": "/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang\n", "stderr": ""},
+        "clang_version": {"returncode": 0, "stdout": "Apple clang version 18.0.0\n", "stderr": ""},
+    }
+    toolchain.update(toolchain_change or {})
+    prefix = f"""import platform, sys, subprocess
+from types import SimpleNamespace
+probe_commands = {{
+    ('xcodebuild', '-version'): {toolchain['xcode']!r},
+    ('xcrun', '--sdk', 'macosx', '--show-sdk-version'): {toolchain['sdk_version']!r},
+    ('xcrun', '--sdk', 'macosx', '--show-sdk-path'): {toolchain['sdk_path']!r},
+    ('xcrun', '--find', 'clang'): {toolchain['clang_path']!r},
+    ('xcrun', 'clang', '--version'): {toolchain['clang_version']!r},
+}}
+subprocess.run = lambda argv, **kwargs: SimpleNamespace(**probe_commands[tuple(argv)])
 platform.system = lambda: {system!r}
 platform.machine = lambda: {cpu!r}
 platform.mac_ver = lambda: ({macos!r}, ('', '', ''), {cpu!r})
@@ -243,7 +301,7 @@ sys.version_info = {tuple(int(value) for value in actual.split('.')) + (10, 'fin
 """
     process = subprocess.run(
         [sys.executable, *(["-O"] if optimized else []), "-c", prefix + source],
-        env={**os.environ, "DECLARED_RUNNER": runner, "DECLARED_PYTHON": requested},
+        env={**os.environ, "DECLARED_RUNNER": runner, "DECLARED_PYTHON": requested, "DEVELOPER_DIR": toolchain["developer_dir"]},
         cwd=tmp_path, capture_output=True, text=True, check=False,
     )
     proof_file = tmp_path / "pillow-build-evidence" / "execution-target.json"
