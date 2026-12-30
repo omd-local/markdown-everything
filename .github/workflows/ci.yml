@@ -152,6 +152,10 @@ jobs:
           python-version: "3.12"
       - name: Select a fresh private wheel cache
         run: printf 'PIP_CACHE_DIR=%s\n' "$(mktemp -d "$RUNNER_TEMP/omd-profile-cache.XXXXXX")" >> "$GITHUB_ENV"
+      - name: Install conversion image build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-dev zlib1g-dev libtiff-dev
       - name: Install audit tooling
         run: |
           python -m pip install --upgrade "pip==26.2.1" setuptools wheel
