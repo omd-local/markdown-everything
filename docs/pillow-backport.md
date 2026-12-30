@@ -36,29 +36,41 @@ tags. It establishes only those tested targets; source distribution alone does
 not prove all operating systems or architectures work.
 
 The seven required source-build targets are Ubuntu x64/Python 3.11–3.13,
-macOS 27 ARM/Python 3.11 and 3.13 (`xcode-27`), macOS 26 ARM/Python 3.12,
-and macOS 15 Intel/Python 3.12. The macOS 15 ARM jobs and their bounded
-retries were cancelled before runner allocation without executing any step.
-Those records remain evidence of hosting capacity failures, not successful
-builds. Replacement targets must complete the same source, installed-binary,
-regression and codec checks; all seven targets and both production profiles
-still block the existing required audit gate until they actually pass.
+macOS 27 ARM/Python 3.11 (`xcode-27`), macOS 15 ARM/Python 3.13,
+macOS 26 ARM/Python 3.12, and macOS 15 Intel/Python 3.12. Earlier macOS 15
+ARM allocations and bounded retries failed before executing any step. A later
+`xcode-27`/Python 3.13 allocation and its one retry also failed without a runner;
+only that target is moved back to macOS 15 ARM. Those capacity failures remain
+failed historical records. Replacement targets must complete the same source,
+installed-binary, regression and codec checks; all seven targets and both
+production profiles still block the existing required audit gate until they
+actually pass.
 
 The target probe records expected and actual OS, CPU, Python implementation,
-version and ABI before rejecting any mismatch. On `xcode-27`, every subsequent
-build step explicitly selects `/Applications/Xcode_27.1.app/Contents/Developer`
-through `DEVELOPER_DIR`, without changing the global Xcode selection. Before
-validation, evidence retains every toolchain command's arguments, exit status,
-stdout and stderr. Acceptance requires Xcode 27.1/build 27A9275, SDK 27.0, and
-SDK/compiler paths belonging to the selected developer directory; a different
-stable version or release candidate is not implicitly accepted. This selection
-comes from the [reviewed immutable runner image manifest](https://github.com/actions/runner-images/blob/f4a4cde3482c9e05ed4015515fbce0767e404fa9/images/macos/xcode-27-arm64-Readme.md).
-The exact `xcode-27` label is added to actionlint's known-label configuration;
-unknown runner labels remain rejected.
+version and ABI before rejecting any mismatch. Reviewed ARM targets explicitly
+select these stable toolchains through process-level `DEVELOPER_DIR` for every
+subsequent build step, without changing the global Xcode selection:
 
-New macOS 26/27 results do not establish macOS 15 ARM compatibility on any of
-these Python versions. Historical macOS 15 results remain historical evidence;
-local macOS 27 results add coverage only for their actual local target.
+| Target | Developer directory | Required Xcode/build | Required SDK |
+| --- | --- | --- | --- |
+| `xcode-27`/Python 3.11 | `/Applications/Xcode_27.1.app/Contents/Developer` | 27.1 / 27A9275 | 27.0 |
+| `macos-15` ARM/Python 3.13 | `/Applications/Xcode_16.4.app/Contents/Developer` | 16.4 / 16F6 | 15.5 |
+
+Before validation, evidence retains every toolchain command's arguments, exit
+status, stdout and stderr. Missing or failed commands and SDK/compiler paths
+outside the selected developer directory reject the target. A different stable
+version or release candidate is not implicitly accepted. The retained
+`xcode-27` selection comes from the [reviewed immutable runner image manifest](https://github.com/actions/runner-images/blob/f4a4cde3482c9e05ed4015515fbce0767e404fa9/images/macos/xcode-27-arm64-Readme.md).
+The macOS 15 selection uses the [reviewed immutable official runner image blob](https://api.github.com/repos/actions/runner-images/git/blobs/2aeb60782215315baafe27fa1fee83e036049300).
+Other targets do not inherit either ARM toolchain selection. The exact
+`xcode-27` label remains in actionlint's known-label configuration; unknown
+runner labels remain rejected.
+
+A new macOS 15 ARM/Python 3.13 result establishes only its actually recorded
+OS/Python/ABI target, after that job passes. It does not establish current
+macOS 15 ARM/Python 3.11 or 3.12 coverage. Historical macOS 15 results remain
+historical evidence; macOS 26/27 and local results add coverage only for their
+actual targets.
 
 The mandatory image checks cover PNG, JPEG, TIFF, GIF and BMP and require native
 JPEG, zlib and libtiff support. macOS CI reuses installed required libraries and

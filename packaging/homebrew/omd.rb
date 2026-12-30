@@ -29,7 +29,7 @@ class Omd < Formula
   # Home backend install focused on common document formats; local
   # transcription remains an optional, machine-specific capability.
   def install
-    venv = virtualenv_create(libexec, "python3.12")
+    venv = virtualenv_create(libexec, "python3.12", system_site_packages: false)
 
     # Core OMD has no Python dependencies, so Homebrew's no-deps helper is safe
     # here and links the three public commands into bin.

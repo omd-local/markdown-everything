@@ -217,7 +217,11 @@ jobs:
         exclude:
           - os: xcode-27
             python-version: "3.12"
+          - os: xcode-27
+            python-version: "3.13"
         include:
+          - os: macos-15
+            python-version: "3.13"
           - os: macos-26
             python-version: "3.12"
           - os: macos-15-intel
@@ -232,6 +236,9 @@ jobs:
       - name: Select the reviewed stable Xcode
         if: matrix.os == 'xcode-27'
         run: printf '%s\n' 'DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer' >> "$GITHUB_ENV"
+      - name: Select the reviewed stable macOS 15 Xcode
+        if: matrix.os == 'macos-15'
+        run: printf '%s\n' 'DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Verify the declared source-build target
         env:
           DECLARED_RUNNER: ${{ matrix.os }}
@@ -257,6 +264,13 @@ jobs:
                       "xcode_version": "27.1", "xcode_build": "27A9275", "sdk_version": "27.0",
                   },
               },
+              "macos-15": {
+                  "system": "Darwin", "cpu": "arm64", "macos_major": "15",
+                  "toolchain": {
+                      "developer_dir": "/Applications/Xcode_16.4.app/Contents/Developer",
+                      "xcode_version": "16.4", "xcode_build": "16F6", "sdk_version": "15.5",
+                  },
+              },
               "macos-26": {"system": "Darwin", "cpu": "arm64", "macos_major": "26"},
               "macos-15-intel": {"system": "Darwin", "cpu": "x86_64", "macos_major": "15"},
           }
@@ -272,7 +286,7 @@ jobs:
               "python_minor": list(sys.version_info[:2]),
               "abi": sysconfig.get_config_var("SOABI"),
           }
-          if runner == "xcode-27":
+          if runner in {"xcode-27", "macos-15"}:
               toolchain = {"developer_dir": os.environ.get("DEVELOPER_DIR")}
               commands = {
                   "xcode": ["xcodebuild", "-version"],
@@ -309,7 +323,7 @@ jobs:
                   or (expected["macos_major"] is not None
                       and actual["macos_version"].split(".")[0] != expected["macos_major"])):
               raise SystemExit("Actual source-build target differs from the declared matrix target")
-          if runner == "xcode-27":
+          if runner in {"xcode-27", "macos-15"}:
               selected = expected["toolchain"]
               measured = actual["toolchain"]
               if any(measured[name]["returncode"] != 0 for name in commands):

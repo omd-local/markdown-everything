@@ -1,8 +1,10 @@
 import importlib.metadata
 import json
 import re
+import subprocess
 import sys
 import textwrap
+import venv
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from urllib.parse import unquote
@@ -44,6 +46,65 @@ def test_homebrew_formula_preserves_extension_wheel_rpaths():
     formula = FORMULA.read_text(encoding="utf-8")
 
     assert re.search(r"^\s+preserve_rpath$", formula, re.MULTILINE)
+
+
+def test_homebrew_virtualenv_excludes_system_packages(tmp_path):
+    formula = FORMULA.read_text(encoding="utf-8")
+    creation = re.search(
+        r'^\s*venv = virtualenv_create\(libexec, "python3\.12"([^\n)]*)\)$',
+        formula,
+        re.MULTILINE,
+    )
+    assert creation is not None
+    option = re.search(r"\bsystem_site_packages:\s*(true|false)\b", creation.group(1))
+    # Homebrew's reviewed API defaults to system packages, without pip:
+    # https://github.com/Homebrew/brew/blob/4704f4bf6fb1df0453da980be7b275b9606ac51c/Library/Homebrew/language/python.rb#L201
+    system_site_packages = option is None or option.group(1) == "true"
+    environment = tmp_path / "formula-venv"
+    venv.EnvBuilder(system_site_packages=system_site_packages, with_pip=False).create(environment)
+    executable = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    process = subprocess.run(
+        [str(executable), "-I", "-c", textwrap.dedent("""\
+            import importlib.metadata
+            import json
+            from pathlib import Path
+            import site
+            import sys
+
+            print(json.dumps({
+                "prefix": sys.prefix,
+                "base_prefix": sys.base_prefix,
+                "sys_path": sys.path,
+                "site_paths": site.getsitepackages(),
+                "user_site_enabled": site.ENABLE_USER_SITE,
+                "metadata_roots": sorted({
+                    str(Path(distribution.locate_file("")).resolve())
+                    for distribution in importlib.metadata.distributions()
+                }),
+            }))
+            """)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    proof = json.loads(process.stdout)
+    configuration = (environment / "pyvenv.cfg").read_text(encoding="utf-8")
+    (tmp_path / "virtualenv-isolation-proof.json").write_text(
+        json.dumps({"configuration": configuration, **proof}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    root = environment.resolve()
+    assert "include-system-site-packages = false" in configuration
+    assert Path(proof["prefix"]).resolve() == root
+    assert proof["prefix"] != proof["base_prefix"]
+    assert proof["user_site_enabled"] is False
+    assert all(Path(path).resolve().is_relative_to(root) for path in proof["site_paths"])
+    package_paths = [
+        Path(path).resolve() for path in proof["sys_path"]
+        if {"site-packages", "dist-packages"} & set(Path(path).parts)
+    ]
+    assert all(path.is_relative_to(root) for path in package_paths)
+    assert all(Path(path).is_relative_to(root) for path in proof["metadata_roots"])
 
 
 def test_homebrew_cleanup_retains_only_the_reviewed_pillow_proof_inputs():

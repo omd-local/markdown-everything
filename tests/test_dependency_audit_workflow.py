@@ -168,7 +168,7 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
             targets.update(rows)
     assert targets == {
         ("ubuntu-latest", "3.11"), ("ubuntu-latest", "3.12"), ("ubuntu-latest", "3.13"),
-        ("xcode-27", "3.11"), ("xcode-27", "3.13"),
+        ("xcode-27", "3.11"), ("macos-15", "3.13"),
         ("macos-26", "3.12"), ("macos-15-intel", "3.12"),
     }
     assert "fail-fast: false" in job
@@ -186,7 +186,7 @@ def test_source_builds_verify_the_actual_installed_binary_on_every_declared_targ
     ("ubuntu-latest", "3.12", "Linux", "x86_64", "", "3.12"),
     ("ubuntu-latest", "3.13", "Linux", "x86_64", "", "3.13"),
     ("xcode-27", "3.11", "Darwin", "arm64", "27.0.1", "3.11"),
-    ("xcode-27", "3.13", "Darwin", "arm64", "27.0.1", "3.13"),
+    ("macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13"),
     ("macos-26", "3.12", "Darwin", "arm64", "26.2", "3.12"),
     ("macos-15-intel", "3.12", "Darwin", "x86_64", "15.8.3", "3.12"),
 ])
@@ -201,6 +201,8 @@ def test_source_build_target_probe_records_every_actual_target(tmp_path, runner,
     assert proof["actual"]["implementation"] == "CPython"
     assert proof["actual"]["python_version"] == actual + ".10"
     assert "abi" in proof["actual"]
+    assert ("toolchain" in proof["expected"]) is (runner in {"xcode-27", "macos-15"})
+    assert ("toolchain" in proof["actual"]) is (runner in {"xcode-27", "macos-15"})
     if system == "Linux":
         assert proof["actual"]["linux_release"] == {"ID": "probe-linux", "VERSION_ID": "42"}
 
@@ -223,6 +225,26 @@ def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(t
 
 @pytest.mark.parametrize("optimized", [False, True])
 @pytest.mark.parametrize("change", [
+    {"system": "Linux"}, {"cpu": "x86_64"}, {"macos": "26.2"},
+    {"actual": "3.12"}, {"implementation": "PyPy"}, {"runner": "unreviewed-runner"},
+])
+def test_macos15_target_rejects_identity_mismatch_even_optimized(tmp_path, optimized, change):
+    arguments = {"runner": "macos-15", "requested": "3.13", "system": "Darwin", "cpu": "arm64", "macos": "15.8.3", "actual": "3.13"}
+    arguments.update(change)
+    result, proof = _run_source_target_probe(tmp_path, optimized=optimized, **arguments)
+    assert result.returncode != 0
+    assert proof["declared_runner"] == arguments["runner"]
+    assert proof["actual"]["system"] == arguments["system"]
+    assert proof["actual"]["cpu"] == arguments["cpu"]
+    assert proof["actual"]["macos_version"] == arguments["macos"]
+
+
+@pytest.mark.parametrize("runner,requested,macos,developer,build", [
+    ("xcode-27", "3.11", "27.0.1", "/Applications/Xcode_27.1.app/Contents/Developer", "27A9275"),
+    ("macos-15", "3.13", "15.8.3", "/Applications/Xcode_16.4.app/Contents/Developer", "16F6"),
+])
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize("change", [
     {"developer_dir": "/Applications/Xcode_27.3_Release_Candidate.app/Contents/Developer"},
     {"xcode": {"returncode": 0, "stdout": "Xcode 27.3\nBuild version 27C47\n", "stderr": ""}},
     {"sdk_version": {"returncode": 0, "stdout": "27.3\n", "stderr": ""}},
@@ -231,15 +253,15 @@ def test_source_build_target_probe_rejects_mismatched_execution_even_optimized(t
     {"xcode": {"returncode": 7, "stdout": "", "stderr": "toolchain missing\n"}},
     {"clang_version": {"returncode": 0, "stdout": "", "stderr": ""}},
 ])
-def test_xcode_target_rejects_toolchain_mismatch_after_retaining_evidence(tmp_path, optimized, change):
+def test_xcode_target_rejects_toolchain_mismatch_after_retaining_evidence(tmp_path, optimized, change, runner, requested, macos, developer, build):
     result, proof = _run_source_target_probe(
-        tmp_path, "xcode-27", "3.11", "Darwin", "arm64", "27.0.1", "3.11",
+        tmp_path, runner, requested, "Darwin", "arm64", macos, requested,
         optimized=optimized, toolchain_change=change,
     )
     assert result.returncode != 0
-    assert proof["expected"]["toolchain"]["xcode_build"] == "27A9275"
+    assert proof["expected"]["toolchain"]["xcode_build"] == build
     assert proof["actual"]["toolchain"]["developer_dir"] == change.get(
-        "developer_dir", "/Applications/Xcode_27.1.app/Contents/Developer",
+        "developer_dir", developer,
     )
     for command in ("xcode", "sdk_version", "sdk_path", "clang_path", "clang_version"):
         assert set(proof["actual"]["toolchain"][command]) == {"argv", "returncode", "stdout", "stderr"}
@@ -249,19 +271,52 @@ def test_xcode_target_rejects_toolchain_mismatch_after_retaining_evidence(tmp_pa
             assert proof["actual"]["toolchain"][command]["stderr"] == change[command]["stderr"]
 
 
-def test_xcode_stable_selection_applies_to_every_later_build_step():
+@pytest.mark.parametrize("runner,step_name,developer", [
+    ("xcode-27", "Select the reviewed stable Xcode", "/Applications/Xcode_27.1.app/Contents/Developer"),
+    ("macos-15", "Select the reviewed stable macOS 15 Xcode", "/Applications/Xcode_16.4.app/Contents/Developer"),
+])
+def test_xcode_stable_selection_applies_to_every_later_build_step(runner, step_name, developer):
     job = _job("pillow-source-builds")
-    selection = job.split("      - name: Select the reviewed stable Xcode\n", 1)[1].split("      - name:", 1)[0]
-    assert "if: matrix.os == 'xcode-27'" in selection
-    assert "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" in selection
+    selection = job.split(f"      - name: {step_name}\n", 1)[1].split("      - name:", 1)[0]
+    assert f"if: matrix.os == '{runner}'" in selection
+    assert f"DEVELOPER_DIR={developer}" in selection
     assert '>> "$GITHUB_ENV"' in selection
-    assert job.index("Select the reviewed stable Xcode") < job.index("Verify the declared source-build target")
+    assert job.index(step_name) < job.index("Verify the declared source-build target")
     assert "xcode-select" not in job
     configuration = (ROOT / ".github" / "actionlint.yaml").read_text()
     assert configuration == "self-hosted-runner:\n  labels: [xcode-27]\n"
 
 
-def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual, implementation="CPython", optimized=False, toolchain_change=None):
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize("runner,requested,macos", [
+    ("xcode-27", "3.11", "27.0.1"), ("macos-15", "3.13", "15.8.3"),
+])
+def test_toolchain_missing_command_retains_all_five_records(tmp_path, optimized, runner, requested, macos):
+    result, proof = _run_source_target_probe(
+        tmp_path, runner, requested, "Darwin", "arm64", macos, requested,
+        optimized=optimized, missing_command="xcode",
+    )
+    assert result.returncode != 0
+    commands = proof["actual"]["toolchain"]
+    assert commands["xcode"]["returncode"] is None
+    assert commands["xcode"]["stdout"] == ""
+    assert "probe tool absent" in commands["xcode"]["stderr"]
+    assert all(commands[name]["returncode"] == 0 for name in ("sdk_version", "sdk_path", "clang_path", "clang_version"))
+
+
+@pytest.mark.parametrize("optimized", [False, True])
+def test_macos15_does_not_accept_the_xcode27_tuple(tmp_path, optimized):
+    change = {"xcode": {"returncode": 0, "stdout": "Xcode 27.1\nBuild version 27A9275\n", "stderr": ""}}
+    result, proof = _run_source_target_probe(
+        tmp_path, "macos-15", "3.13", "Darwin", "arm64", "15.8.3", "3.13",
+        optimized=optimized, toolchain_change=change,
+    )
+    assert result.returncode != 0
+    assert proof["expected"]["toolchain"]["xcode_build"] == "16F6"
+    assert proof["actual"]["toolchain"]["xcode"]["stdout"] == change["xcode"]["stdout"]
+
+
+def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, actual, implementation="CPython", optimized=False, toolchain_change=None, missing_command=None):
     job = _job("pillow-source-builds")
     step_name = "      - name: Verify the declared source-build target\n"
     assert step_name in job
@@ -271,12 +326,14 @@ def _run_source_target_probe(tmp_path, runner, requested, system, cpu, macos, ac
     source = textwrap.dedent(step.split("        run: |\n", 1)[1])
     assert source.startswith("python - <<'PY'\n") and source.endswith("PY\n")
     source = source.removeprefix("python - <<'PY'\n").removesuffix("PY\n")
+    developer = "/Applications/Xcode_16.4.app/Contents/Developer" if runner == "macos-15" else "/Applications/Xcode_27.1.app/Contents/Developer"
+    xcode, build, sdk = ("16.4", "16F6", "15.5") if runner == "macos-15" else ("27.1", "27A9275", "27.0")
     toolchain = {
-        "developer_dir": "/Applications/Xcode_27.1.app/Contents/Developer",
-        "xcode": {"returncode": 0, "stdout": "Xcode 27.1\nBuild version 27A9275\n", "stderr": ""},
-        "sdk_version": {"returncode": 0, "stdout": "27.0\n", "stderr": ""},
-        "sdk_path": {"returncode": 0, "stdout": "/Applications/Xcode_27.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk\n", "stderr": ""},
-        "clang_path": {"returncode": 0, "stdout": "/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang\n", "stderr": ""},
+        "developer_dir": developer,
+        "xcode": {"returncode": 0, "stdout": f"Xcode {xcode}\nBuild version {build}\n", "stderr": ""},
+        "sdk_version": {"returncode": 0, "stdout": sdk + "\n", "stderr": ""},
+        "sdk_path": {"returncode": 0, "stdout": f"{developer}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX{sdk}.sdk\n", "stderr": ""},
+        "clang_path": {"returncode": 0, "stdout": f"{developer}/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang\n", "stderr": ""},
         "clang_version": {"returncode": 0, "stdout": "Apple clang version 18.0.0\n", "stderr": ""},
     }
     toolchain.update(toolchain_change or {})
@@ -289,7 +346,11 @@ probe_commands = {{
     ('xcrun', '--find', 'clang'): {toolchain['clang_path']!r},
     ('xcrun', 'clang', '--version'): {toolchain['clang_version']!r},
 }}
-subprocess.run = lambda argv, **kwargs: SimpleNamespace(**probe_commands[tuple(argv)])
+def probe_run(argv, **kwargs):
+    if {missing_command!r} == 'xcode' and argv == ['xcodebuild', '-version']:
+        raise FileNotFoundError('probe tool absent')
+    return SimpleNamespace(**probe_commands[tuple(argv)])
+subprocess.run = probe_run
 platform.system = lambda: {system!r}
 platform.machine = lambda: {cpu!r}
 platform.mac_ver = lambda: ({macos!r}, ('', '', ''), {cpu!r})
