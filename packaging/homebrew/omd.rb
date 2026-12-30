@@ -25,6 +25,21 @@ class Omd < Formula
   skip_clean "libexec/lib/python3.12/site-packages/pillow-13.0.0+omd.1.dist-info/direct_url.json",
              "libexec/lib/python3.12/site-packages/pillow-13.0.0+omd.1.dist-info/RECORD"
 
+  # Cleaner walks the physical Cellar while a same-version reinstall can make
+  # prefix return its opt alias. Normalize only that keg before exact matching.
+  def skip_clean?(path)
+    current_prefix = prefix
+    begin
+      real_prefix = current_prefix.realpath
+    rescue Errno::ENOENT
+      return super
+    end
+    if path == real_prefix || path.to_s.start_with?("#{real_prefix}/")
+      path = current_prefix/path.relative_path_from(real_prefix)
+    end
+    super
+  end
+
   # Runtime packages install into an isolated virtualenv. Keep the default
   # Home backend install focused on common document formats; local
   # transcription remains an optional, machine-specific capability.
@@ -118,6 +133,7 @@ class Omd < Formula
       from PIL import __version__, _imaging, _imagingmath
 
       distribution = importlib.metadata.distribution("pillow")
+      assert distribution.read_text("RECORD")
       assert distribution.version == __version__ == _imaging.PILLOW_VERSION == "13.0.0+omd.1"
       assert _imagingmath.__file__
       origin = json.loads(distribution.read_text("direct_url.json"))
