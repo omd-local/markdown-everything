@@ -34,7 +34,7 @@ copy_repo_source() {
   cp "$REPO_ROOT/pyproject.toml" "$STAGE_DIR/src/pyproject.toml"
   cp "$REPO_ROOT/README.md" "$STAGE_DIR/src/README.md"
   cp -R "$REPO_ROOT/omd" "$STAGE_DIR/src/omd"
-  find "$STAGE_DIR/src" \( \
+  find "$STAGE_DIR" \( \
     -name "__pycache__" -o \
     -name "*.pyc" -o \
     -name ".pytest_cache" -o \

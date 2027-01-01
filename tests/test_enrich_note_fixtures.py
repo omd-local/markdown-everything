@@ -107,6 +107,7 @@ def test_home_builder_fixture_reaches_proposal_without_changing_files(tmp_path, 
     assert {
         path.relative_to(tmp_path).as_posix(): path.read_bytes()
         for path in tmp_path.rglob("*.md")
+        if not path.name.startswith("._")
     } == original_files
 
 

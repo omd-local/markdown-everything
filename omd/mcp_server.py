@@ -548,7 +548,10 @@ def _read_markdown_outputs(output: Path) -> tuple[str, list[dict] | None]:
     if output.is_dir():
         files = []
         chunks = []
-        markdown_paths = sorted([*output.glob("*.md"), *output.glob("*.Rmd")])
+        markdown_paths = sorted(
+            path for path in (*output.glob("*.md"), *output.glob("*.Rmd"))
+            if not path.name.startswith("._")
+        )
         if not markdown_paths:
             raise RuntimeError(f"omd produced no Markdown outputs in {output}")
         for path in markdown_paths:

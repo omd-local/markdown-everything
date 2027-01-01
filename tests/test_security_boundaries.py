@@ -170,6 +170,7 @@ def test_write_atomic_uses_unique_temps_and_cleans_failures(tmp_path, monkeypatc
     assert not target.exists()
 
 
+@pytest.mark.usefixtures("mode_permissions")
 def test_write_atomic_bytes_uses_restrictive_permissions(tmp_path):
     from omd._io import write_atomic_bytes
 

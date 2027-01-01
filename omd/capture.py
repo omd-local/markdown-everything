@@ -328,7 +328,8 @@ def batch_targets(target: str | Path) -> list[str]:
         video_files = [
             str(child)
             for child in sorted(path.iterdir())
-            if child.is_file() and child.suffix.lower() in cli.VIDEO_EXTS
+            if not child.name.startswith("._")
+            and child.is_file() and child.suffix.lower() in cli.VIDEO_EXTS
         ]
         if video_files:
             _progress.warn(
@@ -339,7 +340,8 @@ def batch_targets(target: str | Path) -> list[str]:
         return [
             str(child)
             for child in sorted(path.iterdir())
-            if child.is_file() and child.suffix.lower() in supported
+            if not child.name.startswith("._")
+            and child.is_file() and child.suffix.lower() in supported
         ]
     if path.is_file():
         from omd.batch import load_batch_items

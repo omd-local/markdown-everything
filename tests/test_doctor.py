@@ -61,6 +61,7 @@ def test_resolve_tool_executable_falls_back_to_omd_tool_path(tmp_path):
     assert resolved == str(tool)
 
 
+@pytest.mark.usefixtures("mode_permissions")
 def test_resolve_tool_executable_rejects_paths_and_non_executable_files(tmp_path):
     tool_name = "omd-non-executable-probe"
     tool = tmp_path / tool_name

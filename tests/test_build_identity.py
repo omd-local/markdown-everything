@@ -63,6 +63,7 @@ def test_packaging_override_accepts_full_commit(packaging, tmp_path, monkeypatch
     assert packaging._build_revision(tmp_path) == "ab" * 20
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_rewriting_generated_archive_file_does_not_modify_hardlinked_source(packaging, tmp_path):
     source = tmp_path / "source"
     archive = tmp_path / "archive"

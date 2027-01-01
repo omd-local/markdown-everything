@@ -46,6 +46,7 @@ from omd._cookies import (
     write_scoped_cookie_jar,
 )
 from omd._language import DEFAULT_OCR_LANGUAGE
+from omd._io import remove_created_empty_file, require_private_file
 from omd._models import (
     LOCAL_TEXT_CONTEXT_TOKENS,
     bounded_edit_output_budget,
@@ -96,6 +97,15 @@ def _prune_stale_douyin_cookie_dirs(temp_root: Path | None = None) -> None:
     """Remove private jars left by an uncatchable process termination."""
     root = Path(tempfile.gettempdir()) if temp_root is None else Path(temp_root)
     try:
+        with _private_douyin_cookie_dir(root, prune_stale=False):
+            _prune_stale_cookie_entries(root)
+    except OSError:
+        # A filesystem that cannot protect credentials must not delete old jars.
+        return
+
+
+def _prune_stale_cookie_entries(root: Path) -> None:
+    try:
         root_resolved = root.resolve(strict=True)
         entries = list(root.iterdir())
     except OSError:
@@ -125,20 +135,56 @@ def _prune_stale_douyin_cookie_dirs(temp_root: Path | None = None) -> None:
 
 
 @contextlib.contextmanager
-def _private_douyin_cookie_dir(temp_root: Path | None = None) -> Iterator[Path]:
+def _private_douyin_cookie_dir(
+    temp_root: Path | None = None, *, prune_stale: bool = True,
+) -> Iterator[Path]:
     root = Path(tempfile.gettempdir()) if temp_root is None else Path(temp_root)
-    _prune_stale_douyin_cookie_dirs(root)
     directory = Path(
         tempfile.mkdtemp(
             prefix=f"{DOUYIN_PRIVATE_DIR_PREFIX}{os.getpid()}-",
             dir=str(root),
         )
     )
-    directory.chmod(0o700)
+    created = None
+    verified = False
     try:
+        created = directory.stat(follow_symlinks=False)
+        directory.chmod(0o700)
+        metadata = directory.stat(follow_symlinks=False)
+        effective_uid = os.geteuid() if hasattr(os, "geteuid") else None
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+            or effective_uid is None or metadata.st_uid != effective_uid
+            or (metadata.st_dev, metadata.st_ino) != (created.st_dev, created.st_ino)
+        ):
+            raise PermissionError("Private cookie storage requires owner-only directory permissions")
+        descriptor, probe_name = tempfile.mkstemp(prefix=".privacy-probe-", dir=directory)
+        probe = Path(probe_name)
+        try:
+            require_private_file(descriptor)
+        finally:
+            try:
+                remove_created_empty_file(probe, os.fstat(descriptor))
+            finally:
+                os.close(descriptor)
+        verified = True
+        if prune_stale:
+            _prune_stale_cookie_entries(root)
         yield directory
     finally:
-        shutil.rmtree(directory, ignore_errors=True)
+        if verified:
+            shutil.rmtree(directory, ignore_errors=True)
+        elif created is not None:
+            try:
+                current = directory.stat(follow_symlinks=False)
+                if (
+                    stat.S_ISDIR(current.st_mode)
+                    and (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino)
+                ):
+                    directory.rmdir()
+            except OSError:
+                pass
 
 
 @contextlib.contextmanager
@@ -455,7 +501,14 @@ def download_douyin_ytdlp(
     except DouyinRedirectError as exc:
         _fatal_douyin("douyin_redirect_rejected", str(exc))
 
-    with _private_douyin_cookie_dir() as cookie_dir:
+    with contextlib.ExitStack() as cleanup:
+        try:
+            cookie_dir = cleanup.enter_context(_private_douyin_cookie_dir())
+        except OSError:
+            _fatal_douyin(
+                "douyin_fetch_failed",
+                "Douyin requires private temporary storage that supports owner-only permissions.",
+            )
         private_jar = cookie_dir / "cookies.txt"
         try:
             write_scoped_cookie_jar(

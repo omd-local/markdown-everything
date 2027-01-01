@@ -8,6 +8,10 @@ from pathlib import Path
 import pytest
 
 
+def _markdown_files(folder: Path):
+    return (path for path in folder.glob("*.md") if not path.name.startswith("._"))
+
+
 def _parse_events(stderr: str) -> list[dict]:
     events: list[dict] = []
     for line in stderr.splitlines():
@@ -236,7 +240,7 @@ def test_cli_capture_json_events_treats_polish_size_refusal_as_warning(
     captures = [
         path
         for path in (vault / "Sources").rglob("*.md")
-        if not path.name.endswith(".raw.md")
+        if not path.name.startswith("._") and not path.name.endswith(".raw.md")
     ]
     assert len(captures) == 1
     assert oversized_body in captures[0].read_text(encoding="utf-8")
@@ -357,7 +361,7 @@ def test_cli_capture_writes_pdf_to_vault_with_frontmatter_index_and_manifest(tmp
     rc = cli.main(["capture", str(source), "--vault", str(vault), "--tags", "research,pdf"])
 
     assert rc == 0
-    outputs = list((vault / "Sources" / "PDFs").glob("*.md"))
+    outputs = list(_markdown_files(vault / "Sources" / "PDFs"))
     assert len(outputs) == 1
     assert outputs[0].name == "Demo Report.md"
     text = outputs[0].read_text(encoding="utf-8")
@@ -694,7 +698,7 @@ def test_cli_capture_memory_cards_append_generated_sections_and_preserve_raw(tmp
     _ = capsys.readouterr()
 
     assert rc == 0
-    output = next((vault / "Sources" / "Documents").glob("*.md"))
+    output = next(_markdown_files(vault / "Sources" / "Documents"))
     text = output.read_text(encoding="utf-8")
     assert "memory_cards: true" not in text
     assert 'memory_model: "qwen3:4b-instruct"' not in text
@@ -753,7 +757,7 @@ def test_cli_capture_memory_cards_records_drift_warnings(tmp_path, monkeypatch, 
 
     assert rc == 0
     assert "very short" in stderr
-    output = next((vault / "Sources" / "Documents").glob("*.md"))
+    output = next(_markdown_files(vault / "Sources" / "Documents"))
     text = output.read_text(encoding="utf-8")
     assert "memory_warnings:" not in text
     assert "## Memory Warnings\n" in text
@@ -788,7 +792,7 @@ def test_cli_capture_memory_card_failure_keeps_raw_capture(tmp_path, monkeypatch
     assert rc == 0
     assert "memory cards failed" in stderr
     assert "ollama pull qwen3:4b-instruct" in stderr
-    output = next((vault / "Sources" / "Documents").glob("*.md"))
+    output = next(_markdown_files(vault / "Sources" / "Documents"))
     text = output.read_text(encoding="utf-8")
     assert "memory_attempted: true" not in text
     assert "memory_cards: false" not in text
@@ -841,7 +845,7 @@ def test_cli_capture_memory_card_failure_records_remote_endpoint(tmp_path, monke
     _ = capsys.readouterr()
 
     assert rc == 0
-    output = next((vault / "Sources" / "Documents").glob("*.md"))
+    output = next(_markdown_files(vault / "Sources" / "Documents"))
     text = output.read_text(encoding="utf-8")
     assert "memory_attempted: true" not in text
     assert "memory_cards: false" not in text
@@ -999,7 +1003,7 @@ def test_cli_capture_accepts_directory_with_batch_flag(tmp_path, monkeypatch):
 
     assert rc == 0
     assert seen == [str(first), str(second)]
-    outputs = sorted((vault / "Sources" / "Documents").glob("*.md"))
+    outputs = sorted(_markdown_files(vault / "Sources" / "Documents"))
     assert len(outputs) == 2
     assert not list(vault.rglob("*notes*"))
     assert (vault / "_attachments").is_dir()
@@ -1032,7 +1036,7 @@ def test_cli_capture_batch_warns_when_skipping_local_video_files(tmp_path, monke
     assert rc == 0
     assert "skipped local video files" in stderr
     assert str(video) in stderr
-    assert len(list((vault / "Sources" / "Documents").glob("*.md"))) == 1
+    assert len(list(_markdown_files(vault / "Sources" / "Documents"))) == 1
     assert not list(vault.rglob("*clip*"))
 
 
@@ -1063,7 +1067,7 @@ def test_cli_capture_batch_list_captures_urls_and_continues_after_failure(tmp_pa
     rc = cli.main(["capture", str(batch), "--vault", str(vault), "--batch", "--retries", "1"])
 
     assert rc == 1
-    outputs = list((vault / "Sources" / "YouTube").glob("*.md"))
+    outputs = list(_markdown_files(vault / "Sources" / "YouTube"))
     assert len(outputs) == 1
     text = outputs[0].read_text(encoding="utf-8")
     assert 'source_url: "https://youtu.be/demo"' in text

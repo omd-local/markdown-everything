@@ -89,7 +89,7 @@ from omd.run_telemetry import (
 )
 from omd.structured_output import AIOutputSchema
 from omd.voice_inbox import VoiceInboxRecord, VoiceInboxStore
-from omd._io import write_atomic
+from omd._io import remove_created_empty_file, require_private_file, write_atomic
 from omd._models import (
     assess_local_text_model,
     local_text_model_issue,
@@ -313,6 +313,12 @@ def _prune_stale_ui_staging_roots(
         candidates = list(root.glob("omd-ui-*"))
     except OSError:
         return
+
+    def ignore_removed_metadata(_function, path, error_info):
+        error = error_info[1]
+        if not (isinstance(error, FileNotFoundError) and Path(path).name.startswith("._")):
+            raise error
+
     for candidate in candidates:
         try:
             pid = int(candidate.name.removeprefix("omd-ui-"))
@@ -323,7 +329,9 @@ def _prune_stale_ui_staging_roots(
         try:
             if candidate.resolve().parent != resolved_root:
                 continue
-            shutil.rmtree(candidate)
+            # ExFAT may remove an AppleDouble companion when its data file is
+            # removed, after rmtree has already taken its directory snapshot.
+            shutil.rmtree(candidate, onerror=ignore_removed_metadata)
         except OSError:
             continue
 
@@ -332,7 +340,7 @@ def _stage_cookies(uploaded_path: str | None) -> str:
     """Copy an uploaded cookies file into a stable staging dir so the path survives
     the temp cleanup gradio does on the original upload. Returns the new path."""
     _require_local_ui("Cookie staging")
-    return _stage_uploaded_file(uploaded_path, folder=COOKIES_STAGING, label="Cookie file")
+    return _stage_uploaded_file(uploaded_path, folder=COOKIES_STAGING, label="Cookie file", private=True)
 
 
 def _default_polish_model() -> str:
@@ -521,7 +529,7 @@ def _local_model_status_html(
 def _stage_batch_list(uploaded_path: str | None) -> str:
     """Copy an uploaded URL list into a stable path for the batch subprocess."""
     _require_local_ui("Saved URL list files")
-    return _stage_uploaded_file(uploaded_path, folder=BATCH_STAGING, label="Batch list")
+    return _stage_uploaded_file(uploaded_path, folder=BATCH_STAGING, label="Batch list", private=True)
 
 
 def _stage_uploaded_file(
@@ -530,6 +538,7 @@ def _stage_uploaded_file(
     folder: Path,
     label: str,
     preserve_name: bool = False,
+    private: bool = False,
 ) -> str:
     if not uploaded_path:
         return ""
@@ -546,8 +555,26 @@ def _stage_uploaded_file(
             dest = item_folder / src.name
         else:
             dest = _unique_staged_path(folder, "uploaded", src.name)
-        shutil.copy(src, dest)
-        dest.chmod(0o600)
+        if private:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(dest, flags, 0o600)
+            created = None
+            try:
+                created = os.fstat(descriptor)
+                require_private_file(descriptor)
+                with src.open("rb") as source, os.fdopen(descriptor, "wb") as target:
+                    descriptor = -1
+                    shutil.copyfileobj(source, target)
+            except BaseException:
+                if created is not None and descriptor >= 0:
+                    remove_created_empty_file(dest, os.fstat(descriptor))
+                raise
+            finally:
+                if descriptor >= 0:
+                    os.close(descriptor)
+        else:
+            shutil.copy(src, dest)
+            dest.chmod(0o600)
     except (OSError, shutil.Error) as exc:
         raise ValueError(f"Could not stage {label.lower()}: {exc}") from exc
     return str(dest)
@@ -752,8 +779,22 @@ def _select_primary_source(text_input: str, file_input: object) -> str:
 def _write_pasted_batch_list(items: list[str]) -> Path:
     BATCH_STAGING.mkdir(parents=True, exist_ok=True)
     path = BATCH_STAGING / f"pasted_{time.time_ns()}.txt"
-    path.write_text("\n".join(items) + "\n", encoding="utf-8")
-    path.chmod(0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    created = None
+    try:
+        created = os.fstat(descriptor)
+        require_private_file(descriptor)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+            descriptor = -1
+            target.write("\n".join(items) + "\n")
+    except BaseException:
+        if created is not None and descriptor >= 0:
+            remove_created_empty_file(path, os.fstat(descriptor))
+        raise
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
     return path
 
 
@@ -1038,7 +1079,7 @@ def _prune_staging_directory(
         candidates = [
             path
             for path in folder.iterdir()
-            if path.is_file() and not path.is_symlink()
+            if not path.name.startswith("._") and path.is_file() and not path.is_symlink()
         ]
     except OSError:
         return
@@ -1096,6 +1137,7 @@ def _download_value_for_output(
                 candidate
                 for candidate in candidates
                 if candidate.is_file()
+                and not candidate.name.startswith("._")
                 and not candidate.is_symlink()
                 and candidate.suffix.lower() in {".md", ".rmd"}
                 and (modified_since is None or candidate.stat().st_mtime >= modified_since)
@@ -1591,7 +1633,8 @@ def _preview_output(target: Path) -> tuple[str, str]:
         vault_index = target / "Index" / "OMD Captures.md"
         if vault_index.is_file():
             captures = (
-                list((target / "Sources").glob("**/*.md"))
+                [path for path in (target / "Sources").glob("**/*.md")
+                 if not path.name.startswith("._")]
                 if (target / "Sources").is_dir()
                 else []
             )
@@ -1623,7 +1666,10 @@ def _preview_output(target: Path) -> tuple[str, str]:
                     f"Showing the 3 most recently modified of {len(captures)} capture notes."
                 )
             return "\n".join(lines), str(target)
-        files = sorted([*target.glob("*.md"), *target.glob("*.Rmd")])
+        files = sorted(
+            path for path in (*target.glob("*.md"), *target.glob("*.Rmd"))
+            if not path.name.startswith("._")
+        )
         if not files:
             raise ValueError(f"batch produced no Markdown/RMarkdown files: {target}")
         empty_files = [path for path in files if not path.read_text(errors="replace").strip()]

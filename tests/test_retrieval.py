@@ -1027,6 +1027,26 @@ def test_semantic_embeddings_use_batch_api_shape_and_persistent_cache(tmp_path, 
     ]
 
 
+@pytest.mark.usefixtures("private_filesystem")
+def test_fresh_semantic_cache_can_commit_and_reopen(tmp_path, monkeypatch):
+    import omd.retrieval as retrieval
+
+    monkeypatch.setattr(retrieval, "_embedding_cache_path", lambda: tmp_path / "fresh.sqlite3")
+    with retrieval._embedding_cache_connection() as connection:
+        assert connection is not None
+        connection.execute(
+            "INSERT INTO embedding_cache VALUES (?, ?, ?, ?, ?)",
+            ("http://localhost:11434", "bge-m3", "hash", "[1.0, 0.0]", 1),
+        )
+        connection.commit()
+    with retrieval._embedding_cache_connection() as connection:
+        assert connection is not None
+        assert connection.execute("SELECT embedding_json FROM embedding_cache").fetchall() == [
+            ("[1.0, 0.0]",),
+        ]
+
+
+@pytest.mark.usefixtures("private_filesystem")
 def test_semantic_embeddings_replace_corrupt_persistent_cache_rows(tmp_path, monkeypatch):
     import omd.retrieval as retrieval
 
@@ -1182,6 +1202,7 @@ def test_semantic_cache_invalidates_on_host_model_and_content(tmp_path, monkeypa
     ]
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_semantic_cache_reuses_rows_with_the_same_model_revision(tmp_path, monkeypatch):
     import omd.retrieval as retrieval
 

@@ -178,6 +178,7 @@ def test_cookie_parser_rejects_header_delimiters_and_malformed_names(tmp_path):
     assert inspect_cookie_file(bad_value, DOUYIN_COOKIE_DOMAINS)["status"] == "invalid_format"
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_cookie_parser_ignores_malformed_rows_when_safe_active_rows_remain(tmp_path):
     mixed = _write_cookies(
         tmp_path / "mixed-export.txt",
@@ -224,6 +225,7 @@ def test_cookie_parser_keeps_domain_and_expiry_results_after_skipping_bad_rows(t
     assert inspect_cookie_file(expired, DOUYIN_COOKIE_DOMAINS, now=20)["status"] == "expired"
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_douyin_runtime_accepts_valid_cookie_export(tmp_path, monkeypatch):
     from omd import reel
 
@@ -566,6 +568,7 @@ class _DouyinFatal(Exception):
         super().__init__(message)
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_douyin_failure_does_not_leak_cookie_path_value_or_tool_output(
     tmp_path,
     monkeypatch,
@@ -612,6 +615,7 @@ def test_douyin_failure_does_not_leak_cookie_path_value_or_tool_output(
     assert "internal failure" not in exc_info.value.message
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_douyin_uses_cookies_rejected_only_for_explicit_auth_evidence(
     tmp_path,
     monkeypatch,
@@ -1091,6 +1095,7 @@ def _start_blocked_douyin_capture(tmp_path: Path, marker: Path) -> subprocess.Po
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires POSIX process groups")
+@pytest.mark.usefixtures("private_filesystem")
 def test_douyin_private_cookie_jar_is_removed_after_sigterm(tmp_path):
     marker = tmp_path / "sigterm-jar.txt"
     process = _start_blocked_douyin_capture(tmp_path, marker)
@@ -1110,6 +1115,7 @@ def test_douyin_private_cookie_jar_is_removed_after_sigterm(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires POSIX process groups")
+@pytest.mark.usefixtures("private_filesystem")
 def test_douyin_startup_prunes_private_cookie_jar_left_by_sigkill(tmp_path):
     marker = tmp_path / "sigkill-jar.txt"
     process = _start_blocked_douyin_capture(tmp_path, marker)

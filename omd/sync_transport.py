@@ -101,6 +101,8 @@ def list_pending_jobs(root: str | Path) -> list[Path]:
     pending = _safe_directory(transport_root, "pending")
     paths = []
     for path in pending.glob("*.json"):
+        if path.name.startswith("._"):
+            continue
         if path.is_symlink():
             raise ValueError("pending sync jobs must not be symlinks")
         paths.append(path)
@@ -280,6 +282,11 @@ def _write_new_file(directory: Path, name: str, content: str) -> bool:
         except OSError as exc:
             if exc.errno == errno.EEXIST:
                 return False
+            if exc.errno in {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}:
+                raise OSError(
+                    errno.ENOTSUP,
+                    "Sync transport requires atomic no-replace publication; this filesystem is unsupported",
+                ) from exc
             raise
         return True
     finally:

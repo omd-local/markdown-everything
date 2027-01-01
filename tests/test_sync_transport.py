@@ -48,6 +48,7 @@ def _json_documents_under(root: Path) -> list[dict[str, object]]:
     return docs
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_write_pending_job_writes_atomic_json_envelope_with_schema_checksum_and_job(tmp_path):
     from omd.sync_transport import write_pending_job
 
@@ -63,6 +64,7 @@ def test_write_pending_job_writes_atomic_json_envelope_with_schema_checksum_and_
     assert set(_load_json(pending_path)) == {"schema", "checksum", "job"}
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_read_job_returns_original_job_from_written_pending_envelope(tmp_path):
     from omd.sync_transport import read_job, write_pending_job
 
@@ -75,6 +77,7 @@ def test_read_job_returns_original_job_from_written_pending_envelope(tmp_path):
     assert read_job(pending_path, root, auth_key=_AUTH_KEY) == job
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_list_pending_jobs_returns_sorted_paths_and_ignores_partial_tmp_files(tmp_path):
     from omd.sync_transport import list_pending_jobs, write_pending_job
 
@@ -108,6 +111,7 @@ def test_list_pending_jobs_returns_sorted_paths_and_ignores_partial_tmp_files(tm
     assert list_pending_jobs(root) == sorted([first, second], key=lambda path: path.as_posix())
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_persists_allowed_status(tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -131,6 +135,7 @@ def test_mark_job_status_persists_allowed_status(tmp_path):
 
 
 @pytest.mark.parametrize("status", ["pending", "processing", "completed", "failed"])
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_accepts_each_allowed_status(status, tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -152,6 +157,7 @@ def test_mark_job_status_accepts_each_allowed_status(status, tmp_path):
     )
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_rejects_unknown_status(tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -170,6 +176,7 @@ def test_mark_job_status_rejects_unknown_status(tmp_path):
         )
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_write_pending_job_redacts_absolute_paths_and_sensitive_payload_keys(tmp_path):
     from omd.sync_transport import read_job, write_pending_job
 
@@ -208,6 +215,7 @@ def test_write_pending_job_redacts_absolute_paths_and_sensitive_payload_keys(tmp
     assert restored.payload["my_notes"] == ["retain note"]
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_read_job_rejects_tampered_checksum(tmp_path):
     from omd.sync_transport import read_job, write_pending_job
 
@@ -222,6 +230,7 @@ def test_read_job_rejects_tampered_checksum(tmp_path):
         read_job(pending_path, root, auth_key=_AUTH_KEY)
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_read_job_rejects_unknown_envelope_schema(tmp_path):
     from omd.sync_transport import read_job, write_pending_job
 
@@ -262,6 +271,7 @@ def test_read_job_rejects_symlinked_pending_file(tmp_path):
         read_job(symlink_path, root, auth_key=_AUTH_KEY)
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_write_pending_job_returns_same_path_for_duplicate_delivery(tmp_path):
     from omd.sync_transport import write_pending_job
 
@@ -276,6 +286,7 @@ def test_write_pending_job_returns_same_path_for_duplicate_delivery(tmp_path):
     assert first.exists()
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_does_not_persist_sensitive_detail(tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -309,6 +320,7 @@ def test_mark_job_status_does_not_persist_sensitive_detail(tmp_path):
     assert "sid=secret" not in serialized
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_read_job_rejects_envelope_signed_by_another_device(tmp_path):
     from omd.sync_transport import read_job, write_pending_job
 
@@ -330,6 +342,7 @@ def test_write_pending_job_requires_a_strong_pairing_key(tmp_path):
         write_pending_job(root, _sample_job(), auth_key=b"short")
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_rejects_terminal_status_regression(tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -353,6 +366,7 @@ def test_mark_job_status_rejects_terminal_status_regression(tmp_path):
         )
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_rejects_status_file_signed_by_another_device(tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -376,6 +390,7 @@ def test_mark_job_status_rejects_status_file_signed_by_another_device(tmp_path):
         )
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_write_pending_job_redacts_extended_credentials_and_home_paths(tmp_path):
     from omd.sync_transport import write_pending_job
 
@@ -410,6 +425,7 @@ def test_write_pending_job_redacts_extended_credentials_and_home_paths(tmp_path)
     assert "retain this" in serialized
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_read_job_rejects_signed_job_transplanted_to_another_filename(tmp_path):
     from omd.sync_transport import read_job, write_pending_job
 
@@ -423,6 +439,7 @@ def test_read_job_rejects_signed_job_transplanted_to_another_filename(tmp_path):
         read_job(transplanted, root, auth_key=_AUTH_KEY)
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_rejects_replayed_signed_terminal_state(tmp_path):
     from omd.sync_transport import mark_job_status, write_pending_job
 
@@ -454,6 +471,7 @@ def test_mark_job_status_rejects_replayed_signed_terminal_state(tmp_path):
         )
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_mark_job_status_keeps_authoritative_state_under_local_omd_data(tmp_path):
     from omd.sync_transport import mark_job_status, trusted_state_path, write_pending_job
 
@@ -470,6 +488,7 @@ def test_mark_job_status_keeps_authoritative_state_under_local_omd_data(tmp_path
     assert not trusted.is_relative_to(root)
 
 
+@pytest.mark.usefixtures("hardlink_filesystem")
 def test_write_pending_job_redacts_variant_secret_key_names(tmp_path):
     from omd.sync_transport import write_pending_job
 

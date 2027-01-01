@@ -9,6 +9,7 @@ from setuptools import setup
 from setuptools.command.build_py import build_py as _build_py
 from setuptools.command.dist_info import dist_info as _dist_info
 from setuptools.command.egg_info import egg_info as _egg_info
+from setuptools.command.install_egg_info import install_egg_info as _install_egg_info
 from setuptools.command.sdist import sdist as _sdist
 
 try:
@@ -72,7 +73,7 @@ def _remove_appledouble_files(root: str | Path | None) -> None:
         return
     for path in base.rglob("._*"):
         if path.is_file():
-            path.unlink()
+            path.unlink(missing_ok=True)
 
 
 class egg_info(_egg_info):
@@ -86,6 +87,14 @@ class build_py(_build_py):
         super().run()
         _write_build_info(self.build_lib, _build_revision(Path(__file__).resolve().parent))
         _remove_appledouble_files(self.build_lib)
+
+
+class install_egg_info(_install_egg_info):
+    def run(self) -> None:
+        super().run()
+        # Installation can recreate filesystem metadata after egg_info cleaned
+        # its source. Remove it before bdist_wheel converts this generated tree.
+        _remove_appledouble_files(self.target)
 
 
 class sdist(_sdist):
@@ -112,6 +121,7 @@ if __name__ == "__main__":
         cmdclass={
             "egg_info": egg_info,
             "build_py": build_py,
+            "install_egg_info": install_egg_info,
             "sdist": sdist,
             "dist_info": dist_info,
             "bdist_wheel": bdist_wheel,
