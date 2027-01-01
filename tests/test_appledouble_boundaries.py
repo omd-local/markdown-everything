@@ -115,3 +115,31 @@ def test_install_metadata_is_clean_before_wheel_conversion(tmp_path, monkeypatch
     command.run()
     assert (target / "requires.txt").read_text() == "kept-dependency\n"
     assert not list(target.rglob("._*"))
+
+
+def test_completed_wheel_is_discoverable_without_touching_source_metadata(tmp_path, monkeypatch):
+    spec = spec_from_file_location("omd_packaging_archive", Path(__file__).parents[1] / "setup.py")
+    packaging = module_from_spec(spec)
+    spec.loader.exec_module(packaging)
+    output = tmp_path / "generated-dist"
+    output.mkdir()
+    wheel = output / "example-1.0-py3-none-any.whl"
+    source_metadata = tmp_path / "._original-source.md"
+    _metadata(source_metadata)
+    original_metadata = source_metadata.read_bytes()
+
+    def create_archive(command):
+        # This companion appears after write_wheelfile, when the archive closes.
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("example/__init__.py", "KEEP_SOURCE = True\n")
+        _metadata(output / ("._" + wheel.name))
+
+    monkeypatch.setattr(packaging._bdist_wheel, "run", create_archive)
+    command = packaging.bdist_wheel(Distribution())
+    command.dist_dir = str(output)
+    command.run()
+    # PEP 517's backend requires exactly one filename ending in .whl.
+    assert [name for name in os.listdir(output) if name.endswith(".whl")] == [wheel.name]
+    with zipfile.ZipFile(wheel) as archive:
+        assert archive.read("example/__init__.py") == b"KEEP_SOURCE = True\n"
+    assert source_metadata.read_bytes() == original_metadata
