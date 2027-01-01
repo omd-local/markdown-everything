@@ -60,6 +60,17 @@ class CompatibilityCheckerTests(unittest.TestCase):
         outcome = compat.strict_pair("B02", row, {}, {compat.TIPS: True, compat.MISTAKES: True}, contents)
         self.assertFalse(outcome["passed"])
 
+    def test_green_pairs_cannot_hide_missing_or_title_only_positive_source(self):
+        pairs = {case: {"passed": True} for case in compat.PAIRS}
+        positives = {case: compat.positive_guard(case, compat.OTHER_REQUIRED[case],
+                                                {path: True for path in compat.OTHER_REQUIRED[case]})
+                     for case in compat.POSITIVE_IDS}
+        self.assertTrue(compat.compatibility_passed(pairs, positives, []))
+        for paths, provenance in (([], {}), ([compat.RULES], {compat.RULES: False})):
+            changed = copy.deepcopy(positives)
+            changed["P01"] = compat.positive_guard("P01", paths, provenance)
+            self.assertFalse(compat.compatibility_passed(pairs, changed, []))
+
     def test_title_only_or_fabricated_content_is_not_body_provenance(self):
         row, contents = fixture()
         for replacement in ("# Synthetic source", "This unsupported fabricated assertion is not in either source."):
