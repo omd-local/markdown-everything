@@ -186,7 +186,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: omd-local/obsidian-omd-home
-          ref: 6cc4428f6aa15b4d1d6ad4ac665565042d83bc6c
+          ref: a06ac81a3b06c70bcedf606fd533179c6bf373c4
           path: compat-home
           fetch-depth: 1
           persist-credentials: false
@@ -199,7 +199,7 @@ jobs:
           artifact-ids: ${{ needs.wheel.outputs.compat_artifact_id }}
           path: ${{ runner.temp }}/home-retrieval-wheel
           merge-multiple: true
-      - name: Check the installed wheel against frozen Home original17
+      - name: Check original17 pairs, preservation and Chinese account facts
         shell: bash
         run: |
           set -euo pipefail
@@ -219,7 +219,7 @@ jobs:
             --engine-commit "$GITHUB_SHA" \
             --work-root "$RUNNER_TEMP/home-retrieval-work" \
             --evidence-root "$RUNNER_TEMP/home-retrieval-evidence"
-      - name: Retain successful or failed original17 compatibility evidence
+      - name: Retain successful or failed original17 and language evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
