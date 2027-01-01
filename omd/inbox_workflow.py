@@ -107,6 +107,8 @@ def list_inbox_items(vault: str | Path) -> list[InboxSummary]:
     inbox = _safe_child_directory(root, "Inbox")
     summaries: list[InboxSummary] = []
     for sidecar in sorted(inbox.glob("*.omd.json")):
+        if sidecar.name.startswith("._"):
+            continue
         payload = _read_sidecar(sidecar)
         _validate_record(payload, sidecar)
         summaries.append(
@@ -281,6 +283,8 @@ def _sidecar_for_item(root: Path, item_id: str) -> Path:
     inbox = _safe_child_directory(root, "Inbox")
     matches = []
     for sidecar in inbox.glob("*.omd.json"):
+        if sidecar.name.startswith("._"):
+            continue
         payload = _read_sidecar(sidecar)
         if payload.get("item_id") == item_id:
             matches.append(sidecar)

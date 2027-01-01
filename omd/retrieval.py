@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Iterator
 
+from ._io import remove_created_empty_file, require_private_file
 from ._network_policy import validate_ollama_base_url
 from .ollama_runtime import request_ollama_json
 from .preferences import PreferenceProfile
@@ -444,12 +445,36 @@ def _embedding_cache_hash(text: str) -> str:
 def _embedding_cache_connection() -> Iterator[sqlite3.Connection | None]:
     path = _embedding_cache_path()
     connection: sqlite3.Connection | None = None
+    created = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        parent = path.parent.stat(follow_symlinks=False)
+        effective_uid = os.geteuid() if hasattr(os, "geteuid") else None
+        if (
+            not stat.S_ISDIR(parent.st_mode)
+            or stat.S_IMODE(parent.st_mode) != 0o700
+            or effective_uid is None or parent.st_uid != effective_uid
+        ):
+            raise PermissionError("Embedding cache requires a private directory")
+        flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        new_file = False
         try:
-            path.parent.chmod(0o700)
-        except OSError:
-            pass
+            descriptor = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
+            new_file = True
+        except FileExistsError:
+            descriptor = os.open(path, flags)
+        try:
+            if new_file:
+                created = os.fstat(descriptor)
+            require_private_file(descriptor, set_permissions=new_file)
+            if created is not None:
+                created = os.fstat(descriptor)
+        except BaseException:
+            if created is not None:
+                remove_created_empty_file(path, os.fstat(descriptor))
+            raise
+        finally:
+            os.close(descriptor)
         connection = sqlite3.connect(path)
         connection.execute(
             """
@@ -464,13 +489,11 @@ def _embedding_cache_connection() -> Iterator[sqlite3.Connection | None]:
             """
         )
         connection.commit()
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
     except (OSError, sqlite3.DatabaseError):
         if connection is not None:
             connection.close()
+        if created is not None:
+            remove_created_empty_file(path, created)
         yield None
         return
     try:

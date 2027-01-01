@@ -454,7 +454,7 @@ def test_source_file_queue_rejects_files_above_five(tmp_path, monkeypatch):
     assert [path.name for path in queued_paths] == [f"source-{index}.pdf" for index in range(5)]
     assert "5 of 5 files queued" in summary
     assert "1 extra file was not added" in summary
-    assert len(list(source_staging.iterdir())) == 5
+    assert len([path for path in source_staging.iterdir() if not path.name.startswith("._")]) == 5
 
 
 def test_source_file_controls_are_compact_and_do_not_stretch_file_rows():
@@ -1086,7 +1086,10 @@ def test_inbox_final_actions_confirm_ai_link_and_safe_not_needed_state(tmp_path)
         "Sources/Web/converted.md",
         "agents, #knowledge-management",
     )
-    notes_after_accept = list((tmp_path / "Notes").glob("*.md"))
+    notes_after_accept = [
+        path for path in (tmp_path / "Notes").glob("*.md")
+        if not path.name.startswith("._")
+    ]
     _, _, rejected_status = ui._review_inbox_note(
         str(tmp_path), rejected.item_id, "reject", "Unsaved addition."
     )
@@ -1103,7 +1106,7 @@ def test_inbox_final_actions_confirm_ai_link_and_safe_not_needed_state(tmp_path)
     assert "Tags: agents, knowledge-management" in accepted_status
     assert "Marked as not needed" in rejected_status
     assert "no Note was created" in rejected_status
-    assert list((tmp_path / "Notes").glob("*.md")) == notes_after_accept
+    assert [path for path in (tmp_path / "Notes").glob("*.md") if not path.name.startswith("._")] == notes_after_accept
     for path, before in source_before.items():
         assert path.read_bytes() == before
 
@@ -1164,7 +1167,8 @@ def test_inbox_final_actions_do_not_replay_or_reverse_completed_decisions(tmp_pa
     assert "No vault files were changed" in reverse_accept
     assert "No vault files were changed" in reverse_reject
     assert "Replacement that must not be written" not in next(
-        (tmp_path / "Notes").glob("*.md")
+        path for path in (tmp_path / "Notes").glob("*.md")
+        if not path.name.startswith("._")
     ).read_text(encoding="utf-8")
 
 
@@ -2441,6 +2445,7 @@ def test_build_argv_adds_existing_cookies_file(tmp_path):
     assert argv[argv.index("--douyin-cookies") + 1] == str(cookies)
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_adds_separate_xhs_cookies_file(tmp_path, monkeypatch):
     monkeypatch.setattr(ui, "BATCH_STAGING", tmp_path / "batch-lists")
     douyin = tmp_path / "douyin_cookies.txt"
@@ -2505,6 +2510,7 @@ def test_build_argv_blocks_xhs_without_matching_cookie_file(tmp_path):
         build_argv(tmp_path, text_input="http://xhslink.com/a/abcDEF/")
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_allows_public_only_sources_without_cookie_files(tmp_path, monkeypatch):
     monkeypatch.setattr(ui, "BATCH_STAGING", tmp_path / "batch-lists")
     argv, _ = build_argv(
@@ -2530,6 +2536,7 @@ def test_build_argv_prefers_typed_text_over_stale_uploaded_file(tmp_path):
     assert output.name == "mp-newArticle.md"
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_accepts_multiple_source_files_as_batch(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -2550,6 +2557,7 @@ def test_build_argv_accepts_multiple_source_files_as_batch(tmp_path, monkeypatch
     assert output == tmp_path
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_capture_accepts_multiple_source_files_as_batch(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -2643,6 +2651,7 @@ def test_build_argv_capture_to_vault_can_disable_obsidian_polish(tmp_path):
     assert output == vault
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_capture_to_vault_batch_uses_capture_batch(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3035,6 +3044,7 @@ def test_build_argv_omits_none_cookies_browser(tmp_path):
     assert "--cookies-from-browser" not in argv
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_stage_cookies_chmods_uploaded_copy(tmp_path, monkeypatch):
     staging = tmp_path / "staged"
     monkeypatch.setattr(ui, "COOKIES_STAGING", staging)
@@ -3049,6 +3059,7 @@ def test_stage_cookies_chmods_uploaded_copy(tmp_path, monkeypatch):
     assert staged.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_stage_cookies_uses_unique_names_for_fast_reuploads(tmp_path, monkeypatch):
     staging = tmp_path / "staged"
     monkeypatch.setattr(ui, "COOKIES_STAGING", staging)
@@ -3083,6 +3094,7 @@ def test_stage_cookies_reports_staging_failure(tmp_path, monkeypatch):
         ui._stage_cookies(str(source))
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_stage_batch_list_chmods_uploaded_copy(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3113,6 +3125,7 @@ def test_stage_batch_list_reports_staging_failure(tmp_path, monkeypatch):
         ui._stage_batch_list(str(source))
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_write_pasted_batch_list_uses_unique_names(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3129,6 +3142,7 @@ def test_write_pasted_batch_list_uses_unique_names(tmp_path, monkeypatch):
     assert second.read_text(encoding="utf-8") == "https://example.com/b\n"
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_uses_batch_for_pasted_multiline_list(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3145,6 +3159,7 @@ def test_build_argv_uses_batch_for_pasted_multiline_list(tmp_path, monkeypatch):
     assert output == tmp_path
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_uses_rmarkdown_format_for_batch(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3160,6 +3175,7 @@ def test_build_argv_uses_rmarkdown_format_for_batch(tmp_path, monkeypatch):
     assert output == tmp_path
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_uses_batch_for_multiple_urls_on_one_line(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3189,6 +3205,7 @@ def test_build_argv_uses_batch_for_list_file(tmp_path):
     assert output == tmp_path
 
 
+@pytest.mark.usefixtures("private_filesystem")
 def test_build_argv_allows_polish_md_for_batch(tmp_path, monkeypatch):
     staging = tmp_path / "batch-lists"
     monkeypatch.setattr(ui, "BATCH_STAGING", staging)
@@ -3654,7 +3671,7 @@ def test_download_staging_prunes_expired_and_excess_artifacts(tmp_path):
     )
 
     assert not expired.exists()
-    assert sorted(path.name for path in staging.iterdir()) == ["recent-2.md", "recent-3.md"]
+    assert sorted(path.name for path in staging.iterdir() if not path.name.startswith("._")) == ["recent-2.md", "recent-3.md"]
 
 
 def test_stale_ui_staging_cleanup_keeps_active_process_roots(tmp_path, monkeypatch):
@@ -3691,7 +3708,8 @@ def test_preview_output_focuses_vault_capture_on_three_recent_files(tmp_path):
     for index in range(5):
         path = captures / f"source-{index}.md"
         path.write_text(f"# Source {index}\n", encoding="utf-8")
-        os.utime(path, (index + 1, index + 1))
+        modified = 1_700_000_000 + index * 10
+        os.utime(path, (modified, modified))
     vault_index = tmp_path / "Index" / "OMD Captures.md"
     vault_index.parent.mkdir()
     vault_index.write_text("INDEX-BODY-MUST-NOT-APPEAR\n" * 20, encoding="utf-8")
@@ -3974,6 +3992,7 @@ def test_context_run_queues_one_privacy_minimised_receipt_per_input(tmp_path, mo
     persisted = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (tmp_path / "omd-data" / "context-outbox" / "jobs").glob("*.json")
+        if not path.name.startswith("._")
     )
     assert "https://example.com/one" not in persisted
     assert "https://example.com/two" not in persisted

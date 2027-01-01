@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlparse
 
+from omd._io import remove_created_empty_file, require_private_file
+
 MAX_COOKIE_FILE_BYTES = 1024 * 1024
 
 DOUYIN_COOKIE_DOMAINS = (
@@ -349,10 +351,17 @@ def _write_private_cookie_jar(
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     descriptor = os.open(destination, flags, 0o600)
+    created = None
     try:
+        created = os.fstat(descriptor)
+        require_private_file(descriptor)
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             descriptor = -1
             handle.writelines(lines)
+    except BaseException:
+        if created is not None and descriptor >= 0:
+            remove_created_empty_file(destination, os.fstat(descriptor))
+        raise
     finally:
         if descriptor >= 0:
             os.close(descriptor)

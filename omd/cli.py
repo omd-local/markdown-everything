@@ -1827,7 +1827,8 @@ def _directory_conversion_pairs(
     suffix = _output_suffix(output_format)
     files = [
         f for f in sorted(folder.iterdir())
-        if f.is_file() and f.suffix.lower() in (IMAGE_EXTS | MARKITDOWN_EXTS | AUDIO_EXTS)
+        if not f.name.startswith("._")
+        and f.is_file() and f.suffix.lower() in (IMAGE_EXTS | MARKITDOWN_EXTS | AUDIO_EXTS)
     ]
     reserved: set[str] = set()
 
