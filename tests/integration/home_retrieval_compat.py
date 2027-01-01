@@ -3,8 +3,9 @@
 
 Run in a fresh, offline-installed venv with ``python -IB``. This stdlib-only
 checker executes Home's byte-frozen diagnostic runner, not an Engine checkout.
-Exit zero requires transparent collection of the original 17 cases and four
-strict, factual two-source results. It does not accept all WS3.2 or model answers.
+Exit zero requires transparent collection of the original 17 cases, four
+strict two-source results and preservation of seven usable source/body cases.
+It does not accept all WS3.2 or model answers.
 All durable output, including failures and the full trace, goes to evidence-root.
 """
 from __future__ import annotations
@@ -57,6 +58,7 @@ MISTAKE_ANCHORS = {
 OTHER_REQUIRED = {"P01": [RULES], "P02": [SETUP], "P03": [RULES], "P04": [RULES],
                   "B01": [TIPS], "B03": [MISTAKES], "D01": [TIPS, MISTAKES],
                   "M01": [MISTAKES], "M01-RW": [ACCOUNTS], "ZH1": [MISTAKES], "ZH2": [MISTAKES]}
+POSITIVE_IDS = ("P01", "P02", "P03", "P04", "B01", "B03", "ZH1")
 KNOWN_LIMITS = {
     "P06": "Answer abstention/redirect is not assessed by retrieval; an empty result is not a correct-answer oracle.",
     "B06": "No model answer is generated; absence of fabricated fertiliser grams remains unassessed.",
@@ -327,12 +329,28 @@ def strict_pair(case, row, bodies, provenance, contents):
             "assertions": checks, "failed_assertions": [name for name, passed in checks.items() if not passed]}
 
 
+def positive_guard(case, paths, provenance):
+    """Preserve already usable required source bodies without blessing extras."""
+    required = OTHER_REQUIRED[case]
+    missing = [path for path in required if path not in paths]
+    missing_body = [path for path in required if not provenance.get(path, False)]
+    return {"passed": not missing and not missing_body, "required_paths": required,
+            "missing_required_paths": missing, "missing_original_body": missing_body}
+
+
+def compatibility_passed(pairs, positives, errors):
+    """Keep a four-pair improvement from hiding a known-positive regression."""
+    return (set(pairs) == set(PAIRS) and all(item["passed"] for item in pairs.values())
+            and set(positives) == set(POSITIVE_IDS) and all(item["passed"] for item in positives.values())
+            and not errors)
+
+
 def quality_report(result, contents, questions):
     require(result["collection_status"] == "complete" and result["non_interference"] == "pass", "collection failed")
     require([row["id"] for row in result["results"]] == IDS
             and [(row["id"], row["query"]) for row in result["results"]] == questions, "original case identity/order changed")
     require(result["summary"]["cases"] == 17 and result["summary"]["notes"] == 9, "original case/corpus count changed")
-    rows, pairs, errors = [], {}, []
+    rows, pairs, positives, errors = [], {}, {}, []
     for row in result["results"]:
         case = row["id"]
         paths = [hit["path"] for hit in row["material"][0]]
@@ -346,14 +364,19 @@ def quality_report(result, contents, questions):
                 required = OTHER_REQUIRED.get(case, [])
                 report.update(required_sources=required, missing_required_sources=[path for path in required if path not in paths],
                               limitation=KNOWN_LIMITS.get(case, "Retrieval observed; model answer correctness, categories and citations are not assessed."))
+                if case in POSITIVE_IDS:
+                    positives[case] = positive_guard(case, paths, provenance)
+                    report["positive_preservation"] = positives[case]
         except (CompatibilityError, KeyError, TypeError, ValueError) as exc:
             report.update(chain="failed", error=str(exc))
             errors.append(case + ": " + str(exc))
         rows.append(report)
-    passed = len(pairs) == 4 and all(item["passed"] for item in pairs.values()) and not errors
+    passed = compatibility_passed(pairs, positives, errors)
     return {"status": "pass" if passed else "failed", "collection_cases": 17, "strict_pairs_passed": sum(item["passed"] for item in pairs.values()),
-            "strict_pairs_total": 4, "pairs": pairs, "case_observations": rows, "chain_errors": errors,
-            "acceptance_scope": "Four original sparse dual-source retrieval cases only. Other quality gaps are reported, not accepted. DEV24, human A11/A12, hybrid D01, native UI and model answers remain outside this check."}
+            "strict_pairs_total": 4, "pairs": pairs, "positive_guards": positives,
+            "positive_guards_passed": sum(item["passed"] for item in positives.values()), "positive_guards_total": 7,
+            "case_observations": rows, "chain_errors": errors,
+            "acceptance_scope": "Four original sparse dual-source cases plus seven required-source/body preservation guards. This does not certify those seven complete model answers or accept extra distractors. Other quality gaps are reported, not accepted. DEV24, human A11/A12, hybrid D01, native UI and model answers remain outside this check."}
 
 
 def main():
@@ -422,7 +445,8 @@ def main():
         quality = quality_report(result, contents, questions)
         receipt["artifacts"]["quality"] = write_json(evidence / "quality.json", quality)
         receipt["strict_pairs_passed"] = quality["strict_pairs_passed"]
-        require(quality["status"] == "pass", "strict four-case factual compatibility failed; see quality.json")
+        receipt["positive_guards_passed"] = quality["positive_guards_passed"]
+        require(quality["status"] == "pass", "factual pair compatibility or positive preservation failed; see quality.json")
         receipt["status"] = "pass"
         exit_code = 0
     except BaseException as exc:

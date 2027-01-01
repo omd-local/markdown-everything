@@ -77,6 +77,24 @@ _ANSWER_QUERY_STOPWORDS = _QUERY_STOPWORDS | frozenset(
         "recommendation", "recommendations", "source", "sources", "support", "supported",
     }
 )
+# These common consonant-o nouns take -es; a blanket -oes rule would
+# incorrectly remove the final e from shoes, toes and canoes.
+_ANSWER_O_ES_PLURALS = frozenset(
+    {"tomatoes", "potatoes", "heroes", "echoes", "vetoes", "volcanoes", "torpedoes", "zeroes"}
+)
+_ANSWER_QUERY_DIRECTIVES = re.compile(
+    r'''(?P<quoted>"[^"\n]*"|`[^`\n]*`|(?<!\w)'[^'\n]*'(?!\w))'''
+    r"|\b(?:in|as)\s+(?:a|an|one|two|three|single|\d+)\s+"
+    r"(?:(?:single|short|brief|concise)\s+){0,2}"
+    r"(?:paragraphs?|sentences?|bullet(?:ed)?\s+lists?)\b"
+    r"|\b(?:using|use|based\s+on)\s+(?:only\s+)?(?:the\s+)?"
+    r"(?:two|both)\s+(?:(?:primary|main|original)\s+)?(?:notes|sources)\b",
+    re.IGNORECASE,
+)
+_ANSWER_TWO_SOURCE_SCOPE = re.compile(
+    r"\b(?:both|two(?:\s+\w+){0,3}\s+notes?)\b|(?:两篇|两则|两条|两份)",
+    re.IGNORECASE,
+)
 MAX_CATALOG_NOTES = 10_000
 MAX_CATALOG_FILE_BYTES = 256 * 1024
 MAX_CATALOG_CANDIDATES = 80
@@ -1297,6 +1315,9 @@ def _query_terms(query: object) -> list[str]:
 
 
 def _answer_query_terms(query: str) -> list[str]:
+    # Formatting instructions are not evidence topics. Quoted literals still
+    # participate in search, as do these same words outside directive spans.
+    query = _ANSWER_QUERY_DIRECTIVES.sub(lambda match: match.group("quoted") or " ", query)
     terms: list[str] = []
     for raw in re.findall(r"[A-Za-z0-9\u3400-\u9fff]+", query):
         folded = raw.casefold()
@@ -1319,6 +1340,8 @@ def _answer_token(raw: str) -> str:
     if len(token) > 4 and token.endswith("ies"):
         return token[:-3] + "y"
     if len(token) > 4 and token.endswith(("ches", "shes", "sses", "xes", "zes")):
+        return token[:-2]
+    if token in _ANSWER_O_ES_PLURALS:
         return token[:-2]
     if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
         return token[:-1]
@@ -1369,21 +1392,33 @@ def _is_mistake_query(query: str) -> bool:
     )
 
 
+def _unquoted_answer_query(query: str) -> str:
+    return _ANSWER_QUERY_DIRECTIVES.sub(
+        lambda match: " " if match.group("quoted") else match.group(0), query
+    )
+
+
+def _source_question_count(query: str) -> int:
+    if not re.search(r"\band\s+which\s+note\b(?!-)", query, re.IGNORECASE):
+        return 0
+    return len(re.findall(r"\bwhich\s+note\b(?!-)", query, re.IGNORECASE))
+
+
 def _is_multi_source_query(query: str) -> bool:
+    query = _unquoted_answer_query(query)
     return bool(
-        re.search(
-            r"\b(?:across|both|combine|combined|combining|two\s+notes?)\b",
-            query,
-            re.IGNORECASE,
-        )
-        or re.search(r"(?:两篇|两则|两条|两份|结合|合并|同时看)", query)
+        _ANSWER_TWO_SOURCE_SCOPE.search(query)
+        or _source_question_count(query) > 1
+        or re.search(r"\b(?:across|combine|combined|combining)\b", query, re.IGNORECASE)
+        or re.search(r"(?:结合|合并|同时看)", query)
     )
 
 
 def _is_two_source_query(query: str) -> bool:
+    query = _unquoted_answer_query(query)
     return bool(
-        re.search(r"\b(?:both|two(?:\s+\w+){0,3}\s+notes?)\b", query, re.IGNORECASE)
-        or re.search(r"(?:两篇|两则|两条|两份)", query)
+        _ANSWER_TWO_SOURCE_SCOPE.search(query)
+        or _source_question_count(query) == 2
     )
 
 
