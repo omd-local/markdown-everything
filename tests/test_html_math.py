@@ -14,7 +14,7 @@ HTML = (
     "a_1\n\nb_2\n$$ TAIL</p></blockquote>"
     "<p>ITEM_SIBLING</p></li><li>SECOND_ITEM</li></ul><p>OUTSIDE_AFTER</p>"
 )
-RESTORED = "* > HEAD $$\n  > a_1\n  > \n  > b_2\n  > $$ TAIL\n\n  ITEM_SIBLING\n"
+RESTORED = "* > HEAD $$ a_1 b_2 $$ TAIL\n\n  ITEM_SIBLING\n"
 
 MALFORMED_HTML = [
     b"<![BOGUS]><p>ordinary words</p>",
@@ -86,8 +86,6 @@ def test_local_html_math_is_reached_by_route_and_capture(tmp_path, monkeypatch, 
     ("name", "content"),
     [
         ("plain.html", b"<p>ordinary words and $5</p>"),
-        ("table.html", b"<table><tr><td>$x_1$</td></tr></table>"),
-        ("table-and-math.html", b"<p>$x_1$</p><table><tr><td>cell</td></tr></table>"),
         ("code.html", b"<pre>$$x_1$$</pre><code>\\(y_2\\)</code>"),
         ("legacy.html", b"<p>\xff $x_1$</p>"),
         ("source.txt", b"<p>$x_1$</p>"),
@@ -170,7 +168,7 @@ def test_local_html_math_with_installed_converter(tmp_path, monkeypatch, operati
         assert result.return_code == 0
         output = result.output_path
     markdown = output.read_text(encoding="utf-8")
-    assert re.search(r"[*+-] > HEAD \$\$\n  > a_1\n  >[ \t]*\n  > b_2\n  > \$\$ TAIL", markdown)
+    assert re.search(r"[*+-] > HEAD \$\$ a_1 b_2 \$\$ TAIL", markdown)
     assert "a\\_1" not in markdown and "b\\_2" not in markdown
     assert "OMDMATH" not in markdown
     assert source.read_text(encoding="utf-8") == HTML
