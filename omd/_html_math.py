@@ -15,6 +15,7 @@ _MATH = re.compile(
     r"\$(?!\s|\$)(?:\\.|[^$\n\\])*?(?<!\s)(?<!\\)\$(?!\d|\$))",
     re.DOTALL,
 )
+_TEX_COMMENT = re.compile(r"(?<!\\)(?:\\\\)*%")
 
 
 class _MathHTML(HTMLParser):
@@ -27,17 +28,24 @@ class _MathHTML(HTMLParser):
         self.text_start: int | None = None
         self.text_end = 0
         self.skip = 0
-        self.has_table = False
+        self.table_depth = 0
 
     def position(self) -> int:
         line, column = self.getpos()
         return self.lines[line - 1] + column
 
     def token(self, match: re.Match[str]) -> str:
-        token = "OMDMATH" + uuid.uuid4().hex
+        value = html.unescape(match.group())
+        if self.table_depth and _TEX_COMMENT.search(value) and re.search(r"[\r\n]", value):
+            # Restoring a meaningful comment newline would split the table
+            # row. Keep this unsupported formula on the original converter
+            # path rather than losing the surrounding cells.
+            return match.group()
+        stem = "OMDMATHTABLE" if self.table_depth else "OMDMATH"
+        token = stem + uuid.uuid4().hex
         while token in self.source:
-            token = "OMDMATH" + uuid.uuid4().hex
-        self.restore[token] = html.unescape(match.group())
+            token = stem + uuid.uuid4().hex
+        self.restore[token] = value
         return token
 
     def flush(self) -> None:
@@ -52,12 +60,14 @@ class _MathHTML(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.flush()
         if tag == "table":
-            self.has_table = True
+            self.table_depth += 1
         if tag in {"pre", "code", "script", "style"}:
             self.skip += 1
 
     def handle_endtag(self, tag: str) -> None:
         self.flush()
+        if tag == "table":
+            self.table_depth = max(0, self.table_depth - 1)
         if tag in {"pre", "code", "script", "style"}:
             self.skip = max(0, self.skip - 1)
 
@@ -82,9 +92,6 @@ def protect_math(source: str) -> tuple[str, dict[str, str]]:
     parser.feed(source)
     parser.close()
     parser.flush()
-    # Table behavior belongs to the separately paused A work unit.
-    if parser.has_table:
-        return source, {}
     for start, end, replacement in sorted(parser.edits, reverse=True):
         source = source[:start] + replacement + source[end:]
     return source, parser.restore
@@ -130,13 +137,27 @@ def restore_markdown(markdown: str, restore: dict[str, str]) -> str:
         for index, line in enumerate(lines):
             if token in line:
                 restored = value
-                if line.lstrip().startswith("|") and line.rstrip().endswith("|"):
-                    restored = re.sub(r"(?<!\\)\|", r"\\|", restored)
+                if restored.startswith(r"\[") and restored.endswith(r"\]"):
+                    restored = "$$" + restored[2:-2] + "$$"
+                elif restored.startswith(r"\(") and restored.endswith(r"\)"):
+                    restored = "$" + restored[2:-2] + "$"
+                # TeX treats ordinary physical line breaks as whitespace. A
+                # single Markdown line keeps quote/list syntax out of MathJax
+                # and prevents a leading + from becoming a nested list. Do
+                # not join TeX comments: their terminating newline matters.
+                if not _TEX_COMMENT.search(restored):
+                    restored = re.sub(r"[ \t]*(?:\r?\n[ \t]*)+", " ", restored)
+                prefix = re.match(r"(?:[ \t]+|> ?|(?:[*+-]|\d+[.)]) )*", line).group()
+                body = line[len(prefix):]
+                if token.startswith("OMDMATHTABLE") and body.startswith("|") and body.rstrip().endswith("|"):
+                    # Markdown's table splitter consumes one slash before
+                    # every pipe. Add that slash even for TeX's own \| so
+                    # the formula retains its original command afterwards.
+                    restored = restored.replace("|", r"\|")
                 else:
                     # The token can follow prose on the same quote/list line.
                     # Every inserted line, including the line carrying its tail,
                     # needs that line's continuation prefix.
-                    prefix = re.match(r"(?:[ \t]+|> ?|(?:[*+-]|\d+[.)]) )*", line).group()
                     indent = re.sub(r"(?:[*+-]|\d+[.)]) ", lambda item: " " * len(item.group()), prefix)
                     restored = restored.replace("\n", "\n" + indent)
                 lines[index] = line.replace(token, restored)
