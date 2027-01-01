@@ -1355,6 +1355,8 @@ def test_answer_context_dedupes_candidate_keys_before_truncating_ranked_candidat
         mistake_intent,
         comparison_intent,
         semantic_scores=None,
+        scope_filter=False,
+        pair_intent=False,
     ):
         return [
             retrieval._ScoredAnswerCandidate(

@@ -91,13 +91,40 @@ _ANSWER_QUERY_DIRECTIVES = re.compile(
     r"(?:(?:single|short|brief|concise)\s+){0,2}"
     r"(?:paragraphs?|sentences?|bullet(?:ed)?\s+lists?)\b"
     r"|\b(?:using|use|based\s+on)\s+(?:only\s+)?(?:the\s+)?"
-    r"(?:two|both)\s+(?:(?:primary|main|original)\s+)?(?:notes|sources)\b",
+    r"(?:two|both)\s+(?:(?:primary|main|original)\s+)?(?:notes|sources)\b"
+    r"|\b(?:in|into)\s+(?:Chinese|English)\b"
+    r"(?=\s*(?:[,.;!?]|$|and\s+(?:its|each|the|with)\b))"
+    r"|\b(?:three|\d+)\s+(?:separate\s+)?problem\s*[-–]\s*remedy\s+pairs?\b"
+    r"|\bwith\s+(?:a\s+)?citations?\s+(?:beside|for|next\s+to)\s+(?:each|every)\s+pair\b",
     re.IGNORECASE,
 )
 _ANSWER_TWO_SOURCE_SCOPE = re.compile(
     r"\b(?:both|two(?:\s+\w+){0,3}\s+notes?)\b|(?:两篇|两则|两条|两份)",
     re.IGNORECASE,
 )
+_CJK_QUESTION = re.compile(r"哪些|什么|什麼|如何|怎么|怎麼|[？?]")
+_CJK_QUERY_BOUNDARY = re.compile(
+    r"这些|這些|那些|上述|以上|这篇|這篇|那篇|笔记(?!本)|筆記(?!本)|新手|初学者|初學者|"
+    r"需要|注意|常见|常見|有哪些|哪些|是什么|是什麼|什么|什麼|"
+    r"如何|怎么|怎麼|建议|建議|错误|錯誤|问题|問題"
+)
+_CJK_PLURAL_SOURCE_SCOPE = re.compile(r"(?:这些|這些|那些|上述|以上)[\u3400-\u9fff\s]{0,24}(?:笔记|筆記)(?!本)")
+_CJK_GENERIC_QUERY_CUES = frozenset({
+    "风险", "風險", "建议", "建議", "问题", "問題", "错误", "錯誤", "观察", "觀察",
+    "注意", "需要", "新手", "初学者", "初學者", "总结", "總結", "这些", "這些", "那些",
+    "上述", "以上", "笔记", "筆記",
+})
+_PAIR_QUERY_ROLE_TERMS = frozenset({
+    "mistake", "problem", "unsafe", "practice", "fix", "remedy", "correction", "safer", "action",
+    "three", "review", "describe", "write", "restate", "its", "corresponding", "pair", "chinese", "english",
+    "citation", "include",
+})
+
+
+class _AnswerSubstringToken(str):
+    """A literal substring is a match, but not an adjacent token boundary."""
+
+
 MAX_CATALOG_NOTES = 10_000
 MAX_CATALOG_FILE_BYTES = 256 * 1024
 MAX_CATALOG_CANDIDATES = 80
@@ -842,8 +869,13 @@ def build_answer_context(
         return AnswerContext(hits=(), blocks=(), candidate_count=0)
     phrases = _answer_query_phrases(terms)
     list_intent = _is_list_query(query)
-    multi_source_intent = _is_multi_source_query(query)
+    natural_cjk_plural_intent = (
+        semantic_config is None and not _is_multi_source_query(query)
+        and _is_cjk_plural_source_query(query) and bool(_cjk_subject_cues(terms))
+    )
+    multi_source_intent = _is_multi_source_query(query) or natural_cjk_plural_intent
     two_source_intent = _is_two_source_query(query)
+    pair_intent = _is_pair_query(query) and not multi_source_intent
     mistake_intent = _is_mistake_query(query) and not multi_source_intent
     comparison_intent = _is_comparison_query(query)
     summary_intent = multi_source_intent and list_intent and not comparison_intent
@@ -852,6 +884,8 @@ def build_answer_context(
     # off switch before any vault text can reach a model endpoint.
     resolved_semantic_config = semantic_config
     sparse_multi_source_intent = multi_source_intent and resolved_semantic_config is None
+    sparse_pair_intent = pair_intent and resolved_semantic_config is None
+    pair_subject_terms = _answer_pair_subject_terms(query) if sparse_pair_intent else None
     recalled_notes, retrieval_mode, warnings = _recall_answer_notes(
         vault,
         query,
@@ -863,6 +897,8 @@ def build_answer_context(
         mistake_intent=mistake_intent,
         semantic_config=resolved_semantic_config,
         multi_source_intent=multi_source_intent,
+        pair_subject_terms=pair_subject_terms,
+        natural_cjk_plural_intent=natural_cjk_plural_intent,
     )
     if not recalled_notes:
         return AnswerContext(
@@ -886,6 +922,8 @@ def build_answer_context(
                 comparison_intent=comparison_intent,
                 summary_intent=summary_intent,
                 semantic_bonus=item.semantic_score,
+                pair_intent=sparse_pair_intent,
+                query_terms=terms,
             )
         )
     semantic_scores = {candidate.key: candidate.semantic_bonus for candidate in candidates}
@@ -914,6 +952,8 @@ def build_answer_context(
         mistake_intent=mistake_intent,
         comparison_intent=comparison_intent,
         semantic_scores=semantic_scores,
+        scope_filter=resolved_semantic_config is None,
+        pair_intent=sparse_pair_intent,
     )
     if not ranked:
         return AnswerContext(
@@ -953,7 +993,7 @@ def build_answer_context(
             (
                 _effective_match_count(item) >= minimum_coverage
                 or (
-                    list_intent
+                    (list_intent or sparse_pair_intent)
                     and item.candidate.kind == "outline"
                     and _effective_match_count(item) >= 1
                 )
@@ -1346,18 +1386,32 @@ def _answer_query_terms(query: str) -> list[str]:
     # Formatting instructions are not evidence topics. Quoted literals still
     # participate in search, as do these same words outside directive spans.
     query = _ANSWER_QUERY_DIRECTIVES.sub(lambda match: match.group("quoted") or " ", query)
+    quoted = [match.span() for match in _ANSWER_QUERY_DIRECTIVES.finditer(query) if match.group("quoted")]
+    question = bool(_CJK_QUESTION.search(query)) or _is_cjk_plural_source_query(query)
     terms: list[str] = []
-    for raw in re.findall(r"[A-Za-z0-9\u3400-\u9fff]+", query):
+    for match in re.finditer(r"[A-Za-z0-9\u3400-\u9fff]+", query):
+        raw = match.group(0)
         folded = raw.casefold()
         if folded in _ANSWER_QUERY_STOPWORDS or (
             raw.isascii() and len(folded) <= 2 and folded not in _SHORT_QUERY_TERMS
         ):
             continue
-        term = _answer_token(raw)
-        if term and term not in terms:
-            terms.append(term)
-        if len(terms) == _QUERY_TERM_LIMIT:
-            break
+        literal = any(start <= match.start() and match.end() <= end for start, end in quoted)
+        cues = [raw]
+        if question and not raw.isascii() and not literal:
+            for part in _CJK_QUERY_BOUNDARY.split(raw):
+                for cue in (part, part.removesuffix("的")):
+                    if (
+                        len(cue) >= 2 and cue not in _CJK_GENERIC_QUERY_CUES
+                        and not re.fullmatch(r"[一二三四五六七八九十百零〇\d]+[个個种種项項条條]?", cue)
+                    ):
+                        cues.append(cue)
+        for cue in cues:
+            term = _answer_token(cue)
+            if term and term not in terms:
+                terms.append(term)
+            if len(terms) == _QUERY_TERM_LIMIT:
+                return terms
     return terms
 
 
@@ -1386,7 +1440,7 @@ def _answer_tokens(text: str, terms: list[str]) -> list[str]:
     # Require the whole cue. Matching isolated characters would over-recall.
     for term in terms:
         if not term.isascii() and len(term) >= 2 and term in text and term not in tokens:
-            tokens.append(term)
+            tokens.append(_AnswerSubstringToken(term))
     return tokens
 
 
@@ -1418,6 +1472,32 @@ def _is_mistake_query(query: str) -> bool:
         re.search(r"\b(?:mistake|mistakes|do\s+instead|corrective|correction)\b", query, re.IGNORECASE)
         or re.search(r"(?:错误|问题|改正|改進|改进)", query)
     )
+
+
+def _is_pair_query(query: str) -> bool:
+    query = _unquoted_answer_query(query)
+    return bool(
+        re.search(r"\b(?:mistakes?|problems?|unsafe\s+practices?)\b", query, re.IGNORECASE)
+        and re.search(r"\b(?:fixes?|remed(?:y|ies)|corrections?|safer\s+actions?)\b", query, re.IGNORECASE)
+    )
+
+
+def _answer_pair_subject_terms(query: str) -> list[str]:
+    query = _ANSWER_QUERY_DIRECTIVES.sub(lambda match: match.group("quoted") or " ", query)
+    literals = set(_answer_query_terms(" ".join(
+        match.group("quoted") for match in _ANSWER_QUERY_DIRECTIVES.finditer(query) if match.group("quoted")
+    )))
+    subjects = [match.group(1) for match in re.finditer(r"\b(?:about|for)\s+([^,.;!?]+)", query, re.IGNORECASE)]
+    subjects += re.split(r"[,.;!?]", query)
+    for subject in subjects:
+        terms = [term for term in _answer_query_terms(subject) if term not in _PAIR_QUERY_ROLE_TERMS or term in literals]
+        if terms:
+            return terms
+    return []
+
+
+def _is_cjk_plural_source_query(query: str) -> bool:
+    return bool(_CJK_PLURAL_SOURCE_SCOPE.search(_unquoted_answer_query(query)))
 
 
 def _unquoted_answer_query(query: str) -> str:
@@ -1471,6 +1551,8 @@ def _answer_candidates_for_note(
     list_intent: bool,
     comparison_intent: bool,
     summary_intent: bool = False,
+    pair_intent: bool = False,
+    query_terms: list[str] | None = None,
 ) -> list[_AnswerCandidate]:
     lines = body.splitlines()
     headings = _markdown_heading_positions(lines)
@@ -1537,7 +1619,31 @@ def _answer_candidates_for_note(
         )
 
     enumerated = [heading for _line, _level, heading in headings if _ENUMERATED_HEADING.match(heading)]
-    if list_intent and len(enumerated) >= 2:
+    if pair_intent and (
+        len(enumerated) >= 2 or sum(bool(_CJK_MISTAKE_HEADING.match(heading)) for _line, _level, heading in headings) >= 2
+    ):
+        # Reuse the source-local parent/correction units. Matching passages
+        # retain original bilingual wording without translating or generating it.
+        units = _bounded_structured_units(_structured_overview_bullets(lines, headings))
+        passages = _evidence_passages(body, query_terms or [])[:2]
+        text = f"# {title}\n\nProblem and corrective-action evidence:\n" + "\n".join(units)
+        if passages:
+            text += "\n\nAdditional source passages:\n" + "\n\n".join(passages)
+        candidates.append(
+            _AnswerCandidate(
+                path=path,
+                title=title,
+                heading="Mistake outline",
+                kind="outline",
+                ranking_text=text,
+                evidence_text=text,
+                focus=0,
+                key=f"{path}:pairs",
+                preference_bonus=preference_bonus,
+                semantic_bonus=0.0,
+            )
+        )
+    elif list_intent and len(enumerated) >= 2:
         outline_label = _outline_label(enumerated)
         outline = _outline_context_text(title, lines, headings, enumerated, outline_label)
         candidates.append(
@@ -1605,12 +1711,57 @@ def _answer_ranking_body(body: str) -> str:
         # paragraph or heading containing an independent fact.
         for section in re.split(r"(?m)(?=^\s*#{1,6}\s)", paragraph):
             text = " ".join(section.split())
-            parts.append(re.sub(
+            text = re.sub(
                 r"\b(?:do\s+not|don't|never)\s+(?:use|reuse|cite|select|include|return|retrieve)\s+"
                 r"(?:this|that|these|those)\s+(?:note|source|document|page|record)s?\b[^.!?]*(?:[.!?]|$)",
                 " ", text, flags=re.IGNORECASE,
-            ))
+            )
+            text = re.sub(
+                r"\b(?:this|that|it|the\s+(?:note|source|document|page|record|inventory))"
+                r"(?:\s+(?:note|source|document|page|record|inventory))?\s+"
+                r"(?:is\s+not\s+(?:a|an)\s+[^.!?]*\b(?:guide|source|reference)\b"
+                r"|does\s+not\s+(?:cover|contain|provide|describe|discuss)\b)[^.!?]*(?:[.!?]|$)"
+                r"|\bno\s+information\s+about\b[^.!?]*\b(?:this|that|the)\s+"
+                r"(?:note|source|document|page|record|inventory)\b[^.!?]*(?:[.!?]|$)",
+                " ", text, flags=re.IGNORECASE,
+            )
+            parts.append(text)
     return "\n".join(parts)
+
+
+def _answer_body_ranking_text(body: str) -> str:
+    # Strip original heading lines before scope normalization joins paragraphs.
+    return _answer_ranking_body(re.sub(r"(?m)^\s*#{1,6}\s+.*$", "", body))
+
+
+def _cjk_subject_cues(terms: list[str]) -> list[str]:
+    return [
+        term for term in terms
+        if re.fullmatch(r"[\u3400-\u9fff]{2,64}", term)
+        and term not in _CJK_GENERIC_QUERY_CUES
+        and not _CJK_QUERY_BOUNDARY.search(term) and not _CJK_QUESTION.search(term)
+    ]
+
+
+def _qualified_cjk_plural_notes(
+    ranked: list[_ScoredAnswerNote], terms: list[str]
+) -> list[_ScoredAnswerNote]:
+    cues = _cjk_subject_cues(terms)
+    qualified: list[_ScoredAnswerNote] = []
+    for item in ranked:
+        content = _answer_body_ranking_text(item.note.body)
+        if not content.strip():
+            continue
+        if not qualified:
+            # A normal high-ranked anchor can use a compound in its title and
+            # a real body component (e.g. a crop name) of at least two characters.
+            supported = any(cue[index:index + 2] in content for cue in cues for index in range(len(cue) - 1))
+        else:
+            # Weak companions need a complete topic cue in actual body text.
+            supported = any(cue in content for cue in cues)
+        if supported:
+            qualified.append(item)
+    return qualified
 
 
 def _coherent_multi_source_notes(
@@ -1665,6 +1816,8 @@ def _recall_answer_notes(
     mistake_intent: bool,
     semantic_config: SemanticRecallConfig | None,
     multi_source_intent: bool = False,
+    pair_subject_terms: list[str] | None = None,
+    natural_cjk_plural_intent: bool = False,
 ) -> tuple[list[_ScoredAnswerNote], str, tuple[str, ...]]:
     notes: list[_AnswerNote] = []
     # This repair concerns default sparse selection. Explicit semantic recall,
@@ -1704,7 +1857,7 @@ def _recall_answer_notes(
             value[:256]
             for field in ("topic", "aliases", "tags")
             for value in frontmatter.get(field, ())[:8]
-        ) if sparse_multi_source_intent else ()
+        ) if sparse_multi_source_intent or pair_subject_terms else ()
         identity = (
             (origin, title, _content_identity(body), descriptors)
             if origin else (None, "", _content_identity(text), descriptors)
@@ -1733,7 +1886,8 @@ def _recall_answer_notes(
         )
 
     lexical_ranked = _rank_answer_notes(
-        notes, terms, phrases, mistake_intent=mistake_intent, multi_source_intent=sparse_multi_source_intent
+        notes, terms, phrases, mistake_intent=mistake_intent, multi_source_intent=sparse_multi_source_intent,
+        scope_filter=semantic_config is None, pair_subject_terms=pair_subject_terms,
     )
     semantic_scores: dict[str, float] = {}
     retrieval_mode = "sparse"
@@ -1751,7 +1905,9 @@ def _recall_answer_notes(
         if semantic_scores
         else lexical_ranked
     )
-    if sparse_multi_source_intent:
+    if natural_cjk_plural_intent:
+        ranked = _qualified_cjk_plural_notes(ranked, terms)
+    elif sparse_multi_source_intent:
         ranked = _coherent_multi_source_notes(ranked, query, terms)
     elif len(terms) > 1 and ranked:
         relative_floor = ranked[0].score * 0.30
@@ -1852,10 +2008,15 @@ def _rank_answer_candidates(
     mistake_intent: bool,
     comparison_intent: bool,
     semantic_scores: dict[str, float] | None = None,
+    scope_filter: bool = False,
+    pair_intent: bool = False,
 ) -> list[_ScoredAnswerCandidate]:
     if not candidates:
         return []
-    token_lists = [_answer_tokens(candidate.ranking_text, terms) for candidate in candidates]
+    token_lists = [
+        _answer_tokens(_answer_ranking_body(candidate.ranking_text) if scope_filter else candidate.ranking_text, terms)
+        for candidate in candidates
+    ]
     document_frequencies = Counter(
         term
         for tokens in token_lists
@@ -1904,7 +2065,7 @@ def _rank_answer_candidates(
                 continue
         if semantic_score <= 0 and lexical_score <= 0:
             continue
-        if list_intent and candidate.kind == "outline":
+        if (list_intent or pair_intent) and candidate.kind == "outline":
             score += 6.0
         if list_intent and candidate.kind == "digest":
             score += 5.0
@@ -1946,13 +2107,15 @@ def _rank_answer_notes(
     mistake_intent: bool,
     semantic_scores: dict[str, float] | None = None,
     multi_source_intent: bool = False,
+    scope_filter: bool = False,
+    pair_subject_terms: list[str] | None = None,
 ) -> list[_ScoredAnswerNote]:
     if not notes:
         return []
     token_lists = [
         _answer_tokens("\n".join((
             note.title, *note.headings,
-            _answer_ranking_body(note.body) if multi_source_intent else note.body,
+            _answer_ranking_body(note.body) if multi_source_intent or scope_filter else note.body,
         )), terms)
         for note in notes
     ]
@@ -1966,6 +2129,27 @@ def _rank_answer_notes(
     ranked: list[_ScoredAnswerNote] = []
     for note, tokens in zip(notes, token_lists):
         counts = Counter(tokens)
+        if pair_subject_terms:
+            # Descriptive metadata supports a real body match; it is never
+            # evidence and cannot make an unrelated or heading-only note valid.
+            content = _answer_body_ranking_text(note.body)
+            body_terms = set(_answer_tokens(content, terms))
+            subject_context = set(_answer_tokens("\n".join((
+                note.title, *note.descriptors, content,
+            )), pair_subject_terms))
+            structured = sum(
+                bool(_ENUMERATED_HEADING.match(heading) or _CJK_MISTAKE_HEADING.match(heading))
+                for heading in note.headings
+            ) >= 2
+            role_support = structured and any(
+                role <= body_terms.intersection(terms)
+                for role in ({"unsafe", "practice"}, {"safer", "action"})
+            )
+            if (
+                not (body_terms.intersection(pair_subject_terms) or role_support)
+                or not subject_context.intersection(pair_subject_terms)
+            ):
+                continue
         score = _bm25_score(
             counts,
             len(tokens),
@@ -1993,7 +2177,7 @@ def _rank_answer_notes(
         semantic_score = 0.0 if semantic_scores is None else semantic_scores.get(note.path, 0.0)
         if (score <= 0 or matched_terms == 0) and semantic_score <= 0:
             continue
-        if multi_source_intent:
+        if multi_source_intent or pair_subject_terms:
             descriptor_terms = set(_answer_tokens(" ".join(note.descriptors), terms))
             score += min(2.5, sum(1.0 for term in terms if term in descriptor_terms))
         if note.has_outline:
@@ -2099,7 +2283,11 @@ def _bm25_score(
 
 def _contains_token_phrase(tokens: list[str], phrase: tuple[str, ...]) -> bool:
     size = len(phrase)
-    return any(tuple(tokens[index:index + size]) == phrase for index in range(len(tokens) - size + 1))
+    return any(
+        tuple(tokens[index:index + size]) == phrase
+        and not any(isinstance(token, _AnswerSubstringToken) for token in tokens[index:index + size])
+        for index in range(len(tokens) - size + 1)
+    )
 
 
 def _seed_multi_source_candidates(

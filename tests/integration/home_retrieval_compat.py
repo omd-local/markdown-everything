@@ -4,7 +4,8 @@
 Run in a fresh, offline-installed venv with ``python -IB``. This stdlib-only
 checker executes Home's byte-frozen diagnostic runner, not an Engine checkout.
 Exit zero requires transparent collection of the original 17 cases, four
-strict two-source results and preservation of seven usable source/body cases.
+strict two-source results, seven usable source/body cases, and four independent
+Chinese/account source-and-fact controls.
 It does not accept all WS3.2 or model answers.
 All durable output, including failures and the full trace, goes to evidence-root.
 """
@@ -29,7 +30,7 @@ import types
 import unicodedata
 import zipfile
 
-HOME_COMMIT = "6cc4428f6aa15b4d1d6ad4ac665565042d83bc6c"
+HOME_COMMIT = "a06ac81a3b06c70bcedf606fd533179c6bf373c4"
 RUNNER_SHA = "64378639b9600918b46e5d855d89c7c2d98b1836b34092e815b6eb2b14618442"
 BRIDGE_SHA = "b8fc710ae392ac88bc1c999b2a61dcde51ca12937e7749cc78a5159977e0c3f3"
 PREFIX = "docs/benchmark-vault/"
@@ -39,6 +40,8 @@ MISTAKES = SOURCE + "阳台番茄新手常见三个错误.md"
 RULES = SOURCE + "OMD Home Phase 2 Answer Rules.md"
 SETUP = SOURCE + "OMD Home Cloud Setup Checklist.md"
 ACCOUNTS = SOURCE + "远程办公账号安全常见三个风险.md"
+LETTUCE = SOURCE + "Hydroponic Lettuce Yield Log.md"
+EQUIPMENT = SOURCE + "Remote Work Desk Equipment Inventory.md"
 PAIRS = {"P05": [RULES, SETUP], **{key: [TIPS, MISTAKES] for key in ("B02", "B04", "B05")}}
 IDS = "P01 P02 P03 P04 P05 P06 B01 B02 B03 B04 B05 B06 D01 M01 M01-RW ZH1 ZH2".split()
 # These are factual anchors in the locked source bodies, never retrieval rules.
@@ -59,13 +62,30 @@ OTHER_REQUIRED = {"P01": [RULES], "P02": [SETUP], "P03": [RULES], "P04": [RULES]
                   "B01": [TIPS], "B03": [MISTAKES], "D01": [TIPS, MISTAKES],
                   "M01": [MISTAKES], "M01-RW": [ACCOUNTS], "ZH1": [MISTAKES], "ZH2": [MISTAKES]}
 POSITIVE_IDS = ("P01", "P02", "P03", "P04", "B01", "B03", "ZH1")
+LANGUAGE_IDS = ("ZH2", "D01", "M01", "M01-RW")
+# These are checker-only facts from the byte-locked original synthetic bodies.
+# Each tuple keeps the original Chinese unsafe practice, correction and English
+# recap action together. They never influence product ranking or generation.
+TOMATO_LANGUAGE_PAIRS = (
+    ("每天只浇一点点", "一次浇透，然后等表土大约两厘米变干再浇下一次。", "deep watering"),
+    ("把花盆放在只有散射光的角落", "把花盆移动到每天至少 6 小时直射阳光的位置。", "6 hours of direct sun"),
+    ("等果实变重才临时找支架", "在第一串果变重之前先固定支架，再把主茎轻轻绑好。", "staking early"),
+)
+ACCOUNT_LANGUAGE_PAIRS = (
+    ("在公共 Wi-Fi 上传敏感文件", "改用可信的个人热点，或先连接受信任的 VPN，再处理敏感文件。",
+     "use a trusted hotspot or VPN"),
+    ("多个服务重复使用同一个密码", "为每个服务设置独立密码，并将密码保存在密码管理器中。",
+     "use unique passwords stored in a password manager"),
+    ("接受意外出现的 MFA 请求", "拒绝该请求，并立即向管理员或安全团队报告。",
+     "deny the unexpected prompt; report it to security"),
+)
 KNOWN_LIMITS = {
     "P06": "Answer abstention/redirect is not assessed by retrieval; an empty result is not a correct-answer oracle.",
     "B06": "No model answer is generated; absence of fabricated fertiliser grams remains unassessed.",
-    "D01": "Sparse control only; original expected bilingual coverage requires hybrid, which is not enabled here.",
-    "ZH2": "Baseline had no hits; that is a known retrieval gap, not accepted refusal behavior.",
-    "M01": "Baseline included unrelated sources; old polluted paths are not a correctness golden.",
-    "M01-RW": "Baseline missed account safety and selected equipment; report rather than bless that old failure.",
+    "D01": "Sparse two-source/Chinese-body control only; the original hybrid and generated-answer acceptance remain untested.",
+    "ZH2": "Requires the original three Chinese mistake/correction pairs in transmitted source body; no generated answer is assessed.",
+    "M01": "Requires the original Chinese mistake/correction pairs and English recap actions; Tips may accompany Mistakes, unrelated sources may not.",
+    "M01-RW": "Requires all original account-risk/correction pairs and English recap actions from account-safety body only; equipment is not a substitute.",
 }
 
 
@@ -338,10 +358,39 @@ def positive_guard(case, paths, provenance):
             "missing_required_paths": missing, "missing_original_body": missing_body}
 
 
-def compatibility_passed(pairs, positives, errors):
-    """Keep a four-pair improvement from hiding a known-positive regression."""
+def language_guard(case, paths, bodies, provenance, contents):
+    """Check actual transmitted facts; paths or untransmitted originals cannot pass."""
+    require(case in LANGUAGE_IDS, "unknown language control")
+    account = case == "M01-RW"
+    primary = ACCOUNTS if account else MISTAKES
+    required = [TIPS, MISTAKES] if case == "D01" else [primary]
+    allowed = [ACCOUNTS] if account else [TIPS, MISTAKES]
+    checks = {"required_paths_present": all(path in paths for path in required),
+              "only_allowed_paths": bool(paths) and set(paths).issubset(allowed),
+              "unique_source_paths": len(paths) == len(set(paths)),
+              "real_original_body_from_each_returned_source": bool(paths) and all(provenance.get(path, False) for path in paths)}
+    pairs = ACCOUNT_LANGUAGE_PAIRS if account else TOMATO_LANGUAGE_PAIRS
+    original = normalized(contents[PREFIX + primary].decode("utf-8"))
+    transmitted = normalized(bodies.get(primary, ""))
+    bilingual = case in {"M01", "M01-RW"}
+    for index, (risk, correction, english) in enumerate(pairs, 1):
+        require(all(normalized(anchor) in original for anchor in (risk, correction, english)),
+                "locked language factual anchors changed: " + primary)
+        checks[f"pair_{index}_chinese_risk"] = normalized(risk) in transmitted
+        checks[f"pair_{index}_chinese_correction"] = normalized(correction) in transmitted
+        if bilingual:
+            checks[f"pair_{index}_english_action"] = normalized(english) in transmitted
+    return {"passed": all(checks.values()), "required_paths": required, "allowed_paths": allowed,
+            "actual_paths_in_order": paths, "assertions": checks,
+            "failed_assertions": [name for name, passed in checks.items() if not passed],
+            "acceptance_scope": KNOWN_LIMITS[case]}
+
+
+def compatibility_passed(pairs, positives, errors, languages):
+    """Keep old green guards from hiding a missing or failed language control."""
     return (set(pairs) == set(PAIRS) and all(item["passed"] for item in pairs.values())
             and set(positives) == set(POSITIVE_IDS) and all(item["passed"] for item in positives.values())
+            and set(languages) == set(LANGUAGE_IDS) and all(item["passed"] for item in languages.values())
             and not errors)
 
 
@@ -350,7 +399,7 @@ def quality_report(result, contents, questions):
     require([row["id"] for row in result["results"]] == IDS
             and [(row["id"], row["query"]) for row in result["results"]] == questions, "original case identity/order changed")
     require(result["summary"]["cases"] == 17 and result["summary"]["notes"] == 9, "original case/corpus count changed")
-    rows, pairs, positives, errors = [], {}, {}, []
+    rows, pairs, positives, languages, errors = [], {}, {}, {}, []
     for row in result["results"]:
         case = row["id"]
         paths = [hit["path"] for hit in row["material"][0]]
@@ -367,16 +416,21 @@ def quality_report(result, contents, questions):
                 if case in POSITIVE_IDS:
                     positives[case] = positive_guard(case, paths, provenance)
                     report["positive_preservation"] = positives[case]
+                if case in LANGUAGE_IDS:
+                    languages[case] = language_guard(case, paths, bodies, provenance, contents)
+                    report["language_control"] = languages[case]
         except (CompatibilityError, KeyError, TypeError, ValueError) as exc:
             report.update(chain="failed", error=str(exc))
             errors.append(case + ": " + str(exc))
         rows.append(report)
-    passed = compatibility_passed(pairs, positives, errors)
+    passed = compatibility_passed(pairs, positives, errors, languages)
     return {"status": "pass" if passed else "failed", "collection_cases": 17, "strict_pairs_passed": sum(item["passed"] for item in pairs.values()),
             "strict_pairs_total": 4, "pairs": pairs, "positive_guards": positives,
             "positive_guards_passed": sum(item["passed"] for item in positives.values()), "positive_guards_total": 7,
+            "language_guards": languages, "language_guards_passed": sum(item["passed"] for item in languages.values()),
+            "language_guards_total": 4,
             "case_observations": rows, "chain_errors": errors,
-            "acceptance_scope": "Four original sparse dual-source cases plus seven required-source/body preservation guards. This does not certify those seven complete model answers or accept extra distractors. Other quality gaps are reported, not accepted. DEV24, human A11/A12, hybrid D01, native UI and model answers remain outside this check."}
+            "acceptance_scope": "Four original sparse dual-source cases, seven required-source/body preservation guards, and four independent Chinese/account transmitted-fact controls. D01 is a sparse two-source/Chinese-body control, not original hybrid acceptance. No generated model answers, DEV24, human A11/A12 or native UI are certified."}
 
 
 def main():
@@ -446,7 +500,8 @@ def main():
         receipt["artifacts"]["quality"] = write_json(evidence / "quality.json", quality)
         receipt["strict_pairs_passed"] = quality["strict_pairs_passed"]
         receipt["positive_guards_passed"] = quality["positive_guards_passed"]
-        require(quality["status"] == "pass", "factual pair compatibility or positive preservation failed; see quality.json")
+        receipt["language_guards_passed"] = quality["language_guards_passed"]
+        require(quality["status"] == "pass", "factual pair compatibility, positive preservation or language control failed; see quality.json")
         receipt["status"] = "pass"
         exit_code = 0
     except BaseException as exc:
@@ -454,6 +509,7 @@ def main():
     receipt["exit_code"] = exit_code
     write_json(evidence / "receipt.json", receipt)
     print(json.dumps({"status": receipt["status"], "strict_pairs_passed": receipt.get("strict_pairs_passed"),
+                      "language_guards_passed": receipt.get("language_guards_passed"),
                       "evidence_root": str(evidence), "error": receipt.get("error")}, ensure_ascii=False))
     return exit_code
 
