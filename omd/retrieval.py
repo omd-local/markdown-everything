@@ -203,6 +203,7 @@ class _AnswerNote:
     has_mistake_outline: bool
     has_numbered_outline: bool
     origin: str | None = None
+    descriptors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -847,6 +848,7 @@ def build_answer_context(
     # process environment because callers such as OMD Home need a trustworthy
     # off switch before any vault text can reach a model endpoint.
     resolved_semantic_config = semantic_config
+    sparse_multi_source_intent = multi_source_intent and resolved_semantic_config is None
     recalled_notes, retrieval_mode, warnings = _recall_answer_notes(
         vault,
         query,
@@ -857,6 +859,7 @@ def build_answer_context(
         list_intent=list_intent,
         mistake_intent=mistake_intent,
         semantic_config=resolved_semantic_config,
+        multi_source_intent=multi_source_intent,
     )
     if not recalled_notes:
         return AnswerContext(
@@ -918,7 +921,26 @@ def build_answer_context(
             warnings=warnings,
         )
     origins = {item.note.path: item.note.origin for item in recalled_notes if item.note.origin}
-    recalled = _dedupe_ranked_answer_candidates(ranked, origins)[:candidate_limit]
+    ranked = _dedupe_ranked_answer_candidates(ranked, origins)
+    source_paths = tuple(item.note.path for item in recalled_notes) if sparse_multi_source_intent else None
+    preferred_kind = "overview" if comparison_intent else "outline" if list_intent else None
+    if sparse_multi_source_intent:
+        reserved = _seed_multi_source_candidates(
+            ranked, origins, preferred_kind=preferred_kind, source_paths=source_paths
+        )
+        if summary_intent:
+            reserved += _seed_multi_source_candidates(
+                ranked, origins, preferred_kind="digest", source_paths=source_paths
+            )
+        reserved = _dedupe_ranked_answer_candidates(reserved, origins)[:candidate_limit]
+        kept_keys = {item.candidate.key for item in reserved}
+        for item in ranked:
+            if len(kept_keys) >= candidate_limit:
+                break
+            kept_keys.add(item.candidate.key)
+        recalled = [item for item in ranked if item.candidate.key in kept_keys]
+    else:
+        recalled = ranked[:candidate_limit]
     maximum_coverage = max(_effective_match_count(item) for item in recalled)
     minimum_coverage = maximum_coverage if len(terms) <= 2 else max(1, (maximum_coverage + 1) // 2)
     selection_pool = [
@@ -944,13 +966,16 @@ def build_answer_context(
         )
     ]
     if multi_source_intent:
-        preferred_kind = "overview" if comparison_intent else "outline" if list_intent else None
-        seeded = _seed_multi_source_candidates(recalled, origins, preferred_kind=preferred_kind)
+        seeded = _seed_multi_source_candidates(
+            recalled, origins, preferred_kind=preferred_kind, source_paths=source_paths
+        )
         if seeded:
             seeded_keys = {item.candidate.key for item in seeded}
             supplemental_kind = "digest" if summary_intent else None
             supplemental = (
-                _seed_multi_source_candidates(recalled, origins, preferred_kind=supplemental_kind)
+                _seed_multi_source_candidates(
+                    recalled, origins, preferred_kind=supplemental_kind, source_paths=source_paths
+                )
                 if supplemental_kind is not None and preferred_kind != supplemental_kind
                 else []
             )
@@ -1187,7 +1212,7 @@ def _simple_frontmatter(text: str) -> dict[str, tuple[str, ...]]:
             if value:
                 result.setdefault(active, []).append(value)
             continue
-        field = re.match(r"^(title|aliases|tags)\s*:\s*(.*?)\s*$", line, re.IGNORECASE)
+        field = re.match(r"^(title|topic|aliases|tags)\s*:\s*(.*?)\s*$", line, re.IGNORECASE)
         if not field:
             active = None
             continue
@@ -1563,6 +1588,68 @@ def _answer_candidates_for_note(
     return candidates
 
 
+def _answer_ranking_body(body: str) -> str:
+    """Ignore scoped retrieval disclaimers, retaining substantive negative advice."""
+    body = re.sub(
+        r"^(\s*(?:[-*+]\s*)?(?:topic|subject|scope|category|crop)\s*:[^\n]*?)[,;]\s*not\b[^\n]*",
+        r"\1",
+        body,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    parts: list[str] = []
+    for paragraph in re.split(r"\n\s*\n", body):
+        # A wrapped disclaimer is one sentence, but cannot consume a new
+        # paragraph or heading containing an independent fact.
+        for section in re.split(r"(?m)(?=^\s*#{1,6}\s)", paragraph):
+            text = " ".join(section.split())
+            parts.append(re.sub(
+                r"\b(?:do\s+not|don't|never)\s+(?:use|reuse|cite|select|include|return|retrieve)\s+"
+                r"(?:this|that|these|those)\s+(?:note|source|document|page|record)s?\b[^.!?]*(?:[.!?]|$)",
+                " ", text, flags=re.IGNORECASE,
+            ))
+    return "\n".join(parts)
+
+
+def _coherent_multi_source_notes(
+    ranked: list[_ScoredAnswerNote], query: str, terms: list[str]
+) -> list[_ScoredAnswerNote]:
+    if len(ranked) < 2:
+        return ranked
+    query = _unquoted_answer_query(query)
+    # Explicit separate questions or named comparison subjects may span topics.
+    if _source_question_count(query) > 1 or re.search(
+        r"\bcompare\b.+\b(?:and|with|to|versus)\b", query, re.IGNORECASE
+    ):
+        return ranked
+    if not (_is_comparison_query(query) or re.search(
+        r"\b(?:summaris[ez]e|summary|combine|combined|combining)\b|(?:总结|總結|归纳|歸納|结合|合并|合併)",
+        query, re.IGNORECASE,
+    )):
+        return ranked
+    anchor = ranked[0].note
+    anchor_descriptors = set(_answer_query_terms(" ".join(anchor.descriptors)))
+    anchor_context = set(_answer_query_terms(" ".join((anchor.title, *anchor.descriptors)))) - set(terms)
+    anchor_subject = anchor_descriptors & set(terms)
+    anchor_title_terms = set(_answer_query_terms(anchor.title)) & set(terms)
+    related: list[tuple[int, _ScoredAnswerNote]] = []
+    for item in ranked[1:]:
+        note = item.note
+        descriptors = set(_answer_query_terms(" ".join(note.descriptors)))
+        context = set(_answer_query_terms(" ".join((note.title, *note.descriptors)))) - set(terms)
+        body_terms = set(_answer_tokens(_answer_ranking_body(note.body), terms))
+        affinity = len(anchor_context & context) + len(anchor_descriptors & descriptors)
+        affinity += len(anchor_subject & body_terms)
+        if len(terms) == 1:
+            affinity += len(anchor_title_terms & set(_answer_query_terms(note.title)))
+        # A weak generic-word match needs source context, with or without
+        # metadata. Multiple positive query terms can independently support it.
+        if not affinity and item.matched_terms < 2:
+            continue
+        related.append((affinity, item))
+    related.sort(key=lambda pair: (-pair[0], -pair[1].score, pair[1].note.path.casefold(), pair[1].note.path))
+    return [ranked[0], *(item for _affinity, item in related)]
+
+
 def _recall_answer_notes(
     vault: Path,
     query: str,
@@ -1574,11 +1661,15 @@ def _recall_answer_notes(
     list_intent: bool,
     mistake_intent: bool,
     semantic_config: SemanticRecallConfig | None,
+    multi_source_intent: bool = False,
 ) -> tuple[list[_ScoredAnswerNote], str, tuple[str, ...]]:
     notes: list[_AnswerNote] = []
+    # This repair concerns default sparse selection. Explicit semantic recall,
+    # including its failure fallback, retains its existing fusion and floors.
+    sparse_multi_source_intent = multi_source_intent and semantic_config is None
     # A source can have several captures and a file can outlive its manifest.
     # Only coalesce identical ranking inputs here, before computing frequencies.
-    seen_notes: set[tuple[str | None, str, str]] = set()
+    seen_notes: set[tuple[str | None, str, str, tuple[str, ...]]] = set()
     for path in _markdown_paths(vault):
         text = _read_note(path)
         origin = _manifest_source_id(path)
@@ -1586,7 +1677,25 @@ def _recall_answer_notes(
         frontmatter = _simple_frontmatter(text)
         title_values = frontmatter.get("title", ())
         title = title_values[0] if title_values else _title(body, path)
-        identity = (origin, title, _content_identity(body)) if origin else (None, "", _content_identity(text))
+        if sparse_multi_source_intent:
+            lines = body.splitlines()
+            heading_lines = {line for line, _level, _heading in _markdown_heading_positions(lines)}
+            content_lines = [
+                line for index, line in enumerate(lines)
+                if index not in heading_lines and not re.match(r"^\s*(?:`{3,}|~{3,})", line)
+            ]
+            content = _answer_ranking_body("\n".join(content_lines))
+            if not _clean_answer_markdown(content.splitlines()):
+                continue
+        descriptors = tuple(
+            value[:256]
+            for field in ("topic", "aliases", "tags")
+            for value in frontmatter.get(field, ())[:8]
+        ) if sparse_multi_source_intent else ()
+        identity = (
+            (origin, title, _content_identity(body), descriptors)
+            if origin else (None, "", _content_identity(text), descriptors)
+        )
         if identity in seen_notes:
             continue
         seen_notes.add(identity)
@@ -1606,10 +1715,13 @@ def _recall_answer_notes(
                 has_outline=list_intent and len(outline_headings) >= 2,
                 has_mistake_outline=has_mistake_outline,
                 has_numbered_outline=len(outline_headings) >= 2 and not has_mistake_outline,
+                descriptors=descriptors,
             )
         )
 
-    lexical_ranked = _rank_answer_notes(notes, terms, phrases, mistake_intent=mistake_intent)
+    lexical_ranked = _rank_answer_notes(
+        notes, terms, phrases, mistake_intent=mistake_intent, multi_source_intent=sparse_multi_source_intent
+    )
     semantic_scores: dict[str, float] = {}
     retrieval_mode = "sparse"
     warnings: list[str] = []
@@ -1626,7 +1738,9 @@ def _recall_answer_notes(
         if semantic_scores
         else lexical_ranked
     )
-    if len(terms) > 1 and ranked:
+    if sparse_multi_source_intent:
+        ranked = _coherent_multi_source_notes(ranked, query, terms)
+    elif len(terms) > 1 and ranked:
         relative_floor = ranked[0].score * 0.30
         ranked = [item for item in ranked if item.score >= relative_floor]
     return ranked[:note_limit], retrieval_mode, tuple(warnings)
@@ -1818,11 +1932,15 @@ def _rank_answer_notes(
     *,
     mistake_intent: bool,
     semantic_scores: dict[str, float] | None = None,
+    multi_source_intent: bool = False,
 ) -> list[_ScoredAnswerNote]:
     if not notes:
         return []
     token_lists = [
-        _answer_tokens("\n".join((note.title, *note.headings, note.body)), terms)
+        _answer_tokens("\n".join((
+            note.title, *note.headings,
+            _answer_ranking_body(note.body) if multi_source_intent else note.body,
+        )), terms)
         for note in notes
     ]
     document_frequencies = Counter(
@@ -1862,6 +1980,9 @@ def _rank_answer_notes(
         semantic_score = 0.0 if semantic_scores is None else semantic_scores.get(note.path, 0.0)
         if (score <= 0 or matched_terms == 0) and semantic_score <= 0:
             continue
+        if multi_source_intent:
+            descriptor_terms = set(_answer_tokens(" ".join(note.descriptors), terms))
+            score += min(2.5, sum(1.0 for term in terms if term in descriptor_terms))
         if note.has_outline:
             score += 6.0
         if mistake_intent:
@@ -1973,10 +2094,15 @@ def _seed_multi_source_candidates(
     origins: dict[str, str],
     *,
     preferred_kind: str | None,
+    source_paths: tuple[str, ...] | None = None,
 ) -> list[_ScoredAnswerCandidate]:
     # Give a second original source priority, retaining distinct captures
     # from one source when there is no independent alternative.
-    paths = list(dict.fromkeys(item.candidate.path for item in recalled))
+    available = {item.candidate.path for item in recalled}
+    paths = (
+        [path for path in source_paths if path in available]
+        if source_paths is not None else list(dict.fromkeys(item.candidate.path for item in recalled))
+    )
     source_paths = paths[:2]
     if len(paths) > 2 and paths[0] in origins:
         for path in paths[1:]:
