@@ -70,6 +70,10 @@ jobs:
     needs: [disclosure-review, test, dependency-audit]
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    outputs:
+      compat_artifact_id: ${{ steps.compat_wheel_artifact.outputs.artifact-id }}
+      compat_artifact_digest: ${{ steps.compat_wheel_artifact.outputs.artifact-digest }}
+      compat_wheel_sha256: ${{ steps.compat_wheel_identity.outputs.wheel_sha256 }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -133,6 +137,96 @@ jobs:
         with:
           name: omd-engine-pr-wheel
           path: dist/pr-candidate/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Bind the actual wheel for pinned Home compatibility
+        id: compat_wheel_identity
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import stat
+
+          wheels = list(Path("dist").glob("*.whl"))
+          assert len(wheels) == 1, "Expected exactly one compatibility wheel"
+          wheel = wheels[0]
+          assert stat.S_ISREG(wheel.lstat().st_mode), "Expected a regular wheel file"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"wheel_path={wheel.as_posix()}\n")
+              output.write(f"wheel_sha256={hashlib.sha256(wheel.read_bytes()).hexdigest()}\n")
+          PY
+      - name: Upload the immutable wheel for pinned Home compatibility
+        id: compat_wheel_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: omd-engine-compat-wheel-${{ github.run_attempt }}
+          path: ${{ steps.compat_wheel_identity.outputs.wheel_path }}
+          if-no-files-found: error
+          retention-days: 14
+
+  home-retrieval-compatibility:
+    needs: wheel
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      OMD_COMPAT_WHEEL_ARTIFACT_ID: ${{ needs.wheel.outputs.compat_artifact_id }}
+      OMD_COMPAT_WHEEL_ARTIFACT_DIGEST: ${{ needs.wheel.outputs.compat_artifact_digest }}
+      OMD_COMPAT_WHEEL_SHA256: ${{ needs.wheel.outputs.compat_wheel_sha256 }}
+    steps:
+      - name: Check out the exact tested Engine tree
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the frozen public Home original17 fixture
+        uses: actions/checkout@v4
+        with:
+          repository: omd-local/obsidian-omd-home
+          ref: 6cc4428f6aa15b4d1d6ad4ac665565042d83bc6c
+          path: compat-home
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download only this run's immutable compatibility wheel
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.wheel.outputs.compat_artifact_id }}
+          path: ${{ runner.temp }}/home-retrieval-wheel
+          merge-multiple: true
+      - name: Check the installed wheel against frozen Home original17
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/home-retrieval-compat.log") 2>&1
+          shopt -s nullglob
+          compat_wheels=("$RUNNER_TEMP/home-retrieval-wheel/"*.whl)
+          test "${#compat_wheels[@]}" -eq 1
+          [[ "$OMD_COMPAT_WHEEL_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$OMD_COMPAT_WHEEL_ARTIFACT_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]
+          [[ "$OMD_COMPAT_WHEEL_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$OMD_COMPAT_WHEEL_SHA256" "${compat_wheels[0]}" | sha256sum --check --strict
+          python -m venv "$RUNNER_TEMP/home-retrieval-venv"
+          "$RUNNER_TEMP/home-retrieval-venv/bin/python" -m pip install --no-index --no-deps --no-compile "${compat_wheels[0]}"
+          "$RUNNER_TEMP/home-retrieval-venv/bin/python" -IB "$GITHUB_WORKSPACE/tests/integration/home_retrieval_compat.py" \
+            --home-repo "$GITHUB_WORKSPACE/compat-home" \
+            --wheel "${compat_wheels[0]}" \
+            --engine-commit "$GITHUB_SHA" \
+            --work-root "$RUNNER_TEMP/home-retrieval-work" \
+            --evidence-root "$RUNNER_TEMP/home-retrieval-evidence"
+      - name: Retain successful or failed original17 compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omd-home-original17-compatibility-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/home-retrieval-evidence/
+            ${{ runner.temp }}/home-retrieval-compat.log
           if-no-files-found: error
           retention-days: 14
 
