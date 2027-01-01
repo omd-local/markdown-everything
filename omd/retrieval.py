@@ -47,6 +47,9 @@ _QUERY_STOPWORDS = frozenset(
 )
 _SHORT_QUERY_TERMS = frozenset({"ai", "ar", "ci", "db", "hr", "it", "js", "ml", "os", "pm", "qa", "r", "ts", "ui", "ux", "vr"})
 _ENUMERATED_HEADING = re.compile(r"^(?:\d+[.)#:-]\s*|mistake\s*#?\s*\d+)", re.IGNORECASE)
+_CJK_MISTAKE_HEADING = re.compile(
+    r"^(?:错误|錯誤|失误|失誤|误区|誤區)\s*(?:[一二三四五六七八九十百零〇]+|\d+)\s*[:：、.]"
+)
 _ANSWER_CANDIDATE_LIMIT = 24
 _ANSWER_BLOCK_LIMIT = 8
 _ANSWER_BLOCK_CHAR_LIMIT = 2_800
@@ -2426,12 +2429,101 @@ def _outline_parent_heading(
     return None
 
 
+def _ordered_body_units(
+    lines: list[str], headings: list[tuple[int, int, str]]
+) -> list[str]:
+    """Read a shallow ordered list, retaining nested content inside each item."""
+    heading_indexes = {line: index for index, (line, _level, _heading) in enumerate(headings)}
+    groups: dict[tuple[int, int], list[int]] = {}
+    visible: dict[int, str] = {}
+    parent = -1
+    fence: str | None = None
+    for index, line in enumerate(lines):
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            marker = stripped[:3]
+            fence = None if fence == marker else marker if fence is None else fence
+            continue
+        if fence is not None:
+            continue
+        visible[index] = line
+        if index in heading_indexes:
+            parent = heading_indexes[index]
+        elif match := re.match(r"^([ \t]*)(\d+)[.)]\s+(.+?)\s*$", line):
+            indent = len(match.group(1).expandtabs(4))
+            groups.setdefault((parent, indent), []).append(index)
+    eligible = [(key, starts) for key, starts in groups.items() if len(starts) >= 2]
+    if not eligible:
+        return []
+    (parent, _indent), starts = min(eligible, key=lambda item: (item[0][1], -len(item[1]), item[1][0]))
+    # A new heading ends the body-list group, even when it is deeper than
+    # its owner. Indented list continuations remain inside the item below.
+    section_end = next((line for line, _level, _heading in headings if line > starts[-1]), len(lines))
+    units: list[str] = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else section_end
+        content = _clean_answer_markdown([visible[line] for line in range(start, end) if line in visible])
+        if content:
+            units.append("- " + content)
+    return units
+
+
+def _bounded_structured_units(units: list[str]) -> list[str]:
+    remaining = 1_200
+    if sum(len(unit) for unit in units) + max(0, len(units) - 1) <= remaining:
+        return units
+    rendered: list[str] = []
+    for index, unit in enumerate(units):
+        slots = len(units) - index
+        quota = (remaining - (slots - 1)) // slots
+        if quota < 3:
+            rendered.append("…")
+            break
+        if len(unit) > quota:
+            unit = unit[:quota - 2].rstrip() + " …"
+        rendered.append(unit)
+        remaining -= len(unit) + 1
+    return rendered
+
+
+def _cjk_mistake_units(
+    lines: list[str], headings: list[tuple[int, int, str]]
+) -> list[str]:
+    primary = [(index, item) for index, item in enumerate(headings) if _CJK_MISTAKE_HEADING.match(item[2])]
+    if len(primary) < 2:
+        return []
+    units: list[str] = []
+    for index, (line, level, heading) in primary:
+        end = _heading_section_end(headings, index, len(lines))
+        children = [(child_index, item) for child_index, item in enumerate(headings)
+                    if line < item[0] < end and item[1] > level]
+        if children:
+            child_level = min(item[1] for _child_index, item in children)
+            details = [
+                _clean_answer_markdown(lines[item[0]:_heading_section_end(headings, child_index, len(lines))])
+                for child_index, item in children if item[1] == child_level
+            ]
+            background = _clean_answer_markdown(lines[line + 1:children[0][1][0]])
+            if background:
+                excerpt = background if len(background) <= 180 else background[:178].rstrip() + " …"
+                details.append("Background excerpt: " + excerpt)
+            content = "\n".join(details)
+        else:
+            content = _clean_answer_markdown(lines[line + 1:end])
+        units.append(f"- {heading}: {content}")
+    return units
+
+
 def _structured_overview_bullets(
     lines: list[str],
     headings: list[tuple[int, int, str]],
 ) -> list[str]:
     primary = [item for item in headings if _ENUMERATED_HEADING.match(item[2])]
     if len(primary) < 2:
+        mistake_units = _cjk_mistake_units(lines, headings)
+        ordered_units = _ordered_body_units(lines, headings)
+        if mistake_units or ordered_units:
+            return _bounded_structured_units(mistake_units or ordered_units)
         primary = [item for item in headings if item[1] > 1][:8]
     if not primary:
         return []
@@ -2495,14 +2587,20 @@ def _source_digest_text(
     if not bullets:
         return ""
     enumerated = [heading for _line, _level, heading in headings if _ENUMERATED_HEADING.match(heading)]
-    if enumerated:
+    cjk_mistakes = [heading for _line, _level, heading in headings if _CJK_MISTAKE_HEADING.match(heading)]
+    use_cjk = len(enumerated) < 2 and len(cjk_mistakes) >= 2
+    ordered = _ordered_body_units(lines, headings) if len(enumerated) < 2 and not use_cjk else []
+    count = len(cjk_mistakes) if use_cjk else len(ordered) if ordered else len(enumerated)
+    if count:
         category = (
-            "inferred lessons" if _outline_label(enumerated) == "Mistake outline" else "explicit tips"
+            "inferred lessons" if use_cjk or (
+                enumerated and not ordered and _outline_label(enumerated) == "Mistake outline"
+            ) else "explicit tips"
         )
-        requirement = f"Answer category: {category}. Required coverage: {len(enumerated)} of {len(enumerated)}."
+        requirement = f"Answer category: {category}. Required coverage: {count} of {count}."
         response_rule = (
             f'Create a separate response section named "{category}" with exactly '
-            f"{len(enumerated)} numbered items."
+            f"{count} numbered items."
         )
     else:
         requirement = "Answer category: supporting evidence."
