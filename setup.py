@@ -111,6 +111,12 @@ class dist_info(_dist_info):
 
 
 class bdist_wheel(_bdist_wheel):
+    def run(self) -> None:
+        super().run()
+        # Closing the archive can create a new companion after write_wheelfile.
+        # PEP 517 must see only the actual wheel when it selects the artifact.
+        _remove_appledouble_files(self.dist_dir)
+
     def write_wheelfile(self, wheelfile_base: str, generator: str = "bdist_wheel") -> None:
         super().write_wheelfile(wheelfile_base, generator)
         _remove_appledouble_files(self.bdist_dir)
