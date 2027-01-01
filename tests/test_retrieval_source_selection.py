@@ -53,7 +53,8 @@ def test_explicit_summary_keeps_a_weak_real_source_after_renaming(tmp_path, subj
 
 @pytest.mark.parametrize("order", ["ABCD", "DCBA"])
 @pytest.mark.parametrize("metadata", ["all", "anchorless", "none"])
-def test_weak_flow_source_needs_product_context_not_just_a_repeated_word(tmp_path, order, metadata):
+@pytest.mark.parametrize("spelling", ["Summarise", "Summarize"])
+def test_weak_flow_source_needs_product_context_not_just_a_repeated_word(tmp_path, order, metadata, spelling):
     from omd.retrieval import build_answer_context
 
     data = {
@@ -67,7 +68,7 @@ def test_weak_flow_source_needs_product_context_not_just_a_repeated_word(tmp_pat
         if metadata == "none" or (metadata == "anchorless" and key == "A"):
             topic = ""
         _write(tmp_path, name, title, body, topic=topic)
-    result = build_answer_context(tmp_path, "Summarise the phase 3 flow using the two primary notes.")
+    result = build_answer_context(tmp_path, f"{spelling} the phase 3 flow using the two primary notes.")
     assert _paths(result) == {"rules.md", "setup.md"}
     assert any("connectivity probe" in block.text for block in result.blocks)
     assert not any("river flow" in block.text for block in result.blocks)
@@ -267,7 +268,11 @@ def test_explicit_semantic_failure_keeps_the_existing_sparse_fallback_floor(tmp_
 
 @pytest.mark.parametrize(
     "body",
-    ["", "## Espresso routine\n\n### Espresso observations\n", "Do not reuse this note for espresso routine questions."],
+    [
+        "", "## Espresso routine\n\n### Espresso observations\n",
+        "## 1. Equipment\n\n### Parts\n\n### Labels\n",
+        "Do not reuse this note for espresso routine questions.",
+    ],
 )
 def test_matching_titles_and_headings_cannot_replace_substantive_body(tmp_path, body):
     from omd.retrieval import build_answer_context
@@ -286,3 +291,14 @@ def test_short_chinese_fact_is_not_rejected_by_a_word_count_threshold(tmp_path):
     result = build_answer_context(tmp_path, "Summarise the espresso routine using both notes.")
     assert _paths(result) == {"real.md", "short.md"}
     assert any("水温稳定。" in block.text for block in result.blocks)
+
+
+def test_nested_action_headings_under_an_enumerated_item_are_substantive(tmp_path):
+    from omd.retrieval import build_answer_context
+
+    _write(tmp_path, "guide.md", "Espresso routine", "The espresso routine starts with observation.")
+    action = "Make a measured dose before starting extraction"
+    _write(tmp_path, "actions.md", "Espresso routine corrections", f"## 1. Preparation\n\n#### {action}\n")
+    result = build_answer_context(tmp_path, "Summarise the espresso routine using both notes.")
+    assert _paths(result) == {"guide.md", "actions.md"}
+    assert any(action in block.text for block in result.blocks)

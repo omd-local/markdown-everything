@@ -1622,7 +1622,7 @@ def _coherent_multi_source_notes(
     ):
         return ranked
     if not (_is_comparison_query(query) or re.search(
-        r"\b(?:summaris[ez]e|summary|combine|combined|combining)\b|(?:总结|總結|归纳|歸納|结合|合并|合併)",
+        r"\b(?:summari[sz]e|summary|combine|combined|combining)\b|(?:总结|總結|归纳|歸納|结合|合并|合併)",
         query, re.IGNORECASE,
     )):
         return ranked
@@ -1679,10 +1679,20 @@ def _recall_answer_notes(
         title = title_values[0] if title_values else _title(body, path)
         if sparse_multi_source_intent:
             lines = body.splitlines()
-            heading_lines = {line for line, _level, _heading in _markdown_heading_positions(lines)}
+            positions = _markdown_heading_positions(lines)
+            heading_lines = {line for line, _level, _heading in positions}
+            action_headings: dict[int, str] = {}
+            for index, (line, _level, heading) in enumerate(positions):
+                parent = _answer_context_heading_index(positions, index)
+                if (
+                    parent != index and _ENUMERATED_HEADING.match(positions[parent][2])
+                    and (len(heading.split()) >= 3 or re.search(r"[\u3400-\u9fff]{6,}", heading))
+                ):
+                    action_headings[line] = heading
             content_lines = [
-                line for index, line in enumerate(lines)
-                if index not in heading_lines and not re.match(r"^\s*(?:`{3,}|~{3,})", line)
+                action_headings.get(index, line) for index, line in enumerate(lines)
+                if (index not in heading_lines or index in action_headings)
+                and not re.match(r"^\s*(?:`{3,}|~{3,})", line)
             ]
             content = _answer_ranking_body("\n".join(content_lines))
             if not _clean_answer_markdown(content.splitlines()):
