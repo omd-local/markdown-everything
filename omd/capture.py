@@ -177,8 +177,6 @@ def capture_one(
         if polish_md:
             # Preserve the optional-polish route and raw-backup error behavior.
             output_path = rename_capture_to_title(output_path, vault_root, title=title, source_type=source_type)
-        else:
-            output_path = _capture_title_path(provisional_path, vault_root, title=title, source_type=source_type)
         polish_md_model = (polish_md_model or "").strip() or recommended_local_text_model()
         if polish_md:
             from omd import _polish_md, _progress
@@ -243,6 +241,10 @@ def capture_one(
                     _progress.warn(warning)
                 generated_tags = memory_result.tags
 
+        if not polish_md:
+            # Optional generation may yield to another successful capture. Pick
+            # the still-available title after that wait to preserve its output.
+            output_path = _capture_title_path(provisional_path, vault_root, title=title, source_type=source_type)
         metadata = capture_metadata(
             source=source,
             source_type=source_type,
