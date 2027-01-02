@@ -39,9 +39,10 @@ class CapturePublicationTests(unittest.TestCase):
         self.route_result = 0
         self.route_exception: BaseException | None = None
         self.raw = RAW
+        self.raw_by_source: dict[str, str] = {}
         self.real_replace = os.replace
         for target, value in (
-            ("omd._preflight.inspect_target", lambda _source: self.preflight),
+            ("omd._preflight.inspect_target", lambda source: {**self.preflight, "metadata": {"path": source}}),
             ("omd.cli.route_one", self.route),
             ("omd._events.done", self.done.append),
             ("omd.capture._resolve_memory_model", lambda _model: "unit-no-model"),
@@ -67,18 +68,19 @@ class CapturePublicationTests(unittest.TestCase):
             self.publications.append((path, path.read_text(encoding="utf-8")))
         return result
 
-    def route(self, _source, output_path, *_args, **_kwargs):
+    def route(self, source, output_path, *_args, **_kwargs):
         output = Path(output_path)
+        raw = self.raw_by_source.get(source, self.raw)
         self.routes.append(output)
         self.assertEqual(output.suffix, ".md")
         self.assertEqual(output.parent, self.destination / "Sources" / "Documents")
-        _io.write_atomic(output, self.raw)
+        _io.write_atomic(output, raw)
         if self.route_observer:
             self.route_observer(output)
         # Real adapters can rewrite Markdown and produce recognition metadata.
-        _io.write_atomic(output, "---\nconverter: unit\n---\n\n" + self.raw)
+        _io.write_atomic(output, "---\nconverter: unit\n---\n\n" + raw)
         _manifest.write_manifest_for_output(
-            output, source=str(self.source), backend="unit-converter", transcript_language="en",
+            output, source=source, backend="unit-converter", transcript_language="en",
             recognition=RECOGNITION,
         )
         sidecar = output.with_suffix(".omd.json")
@@ -135,6 +137,92 @@ class CapturePublicationTests(unittest.TestCase):
         fallback = self.run_capture()
         self.assertEqual(fallback.output_path.name, "synthetic-input.md")
         self.assertEqual(fallback.title, "synthetic-input")
+
+    def test_provider_success_preserves_competing_same_title_capture(self):
+        self.assert_waiting_capture_preserves_competitor(provider_fails=False)
+
+    def test_provider_failure_preserves_competing_same_title_capture(self):
+        self.assert_waiting_capture_preserves_competitor(provider_fails=True)
+
+    def assert_waiting_capture_preserves_competitor(self, *, provider_fails: bool):
+        from omd.memory_cards import MemoryCardsResult
+
+        source_b = self.root / "synthetic-input-b.html"
+        source_b.write_text("<h1>Second synthetic input</h1>", encoding="utf-8")
+        self.raw_by_source = {
+            str(self.source): "# Shared\n\nSOURCE-A body.\n",
+            str(source_b): "# Shared\n\nSOURCE-B body.\n",
+        }
+        completed = {}
+
+        def provider(*_args, **_kwargs):
+            result_b = capture.capture_one(str(source_b), self.destination, agent_safe=True)
+            completed.update(
+                result=result_b,
+                body=result_b.output_path.read_bytes(),
+                mtime=result_b.output_path.stat().st_mtime_ns,
+                sidecar=result_b.output_path.with_suffix(".omd.json").read_bytes(),
+            )
+            if provider_fails:
+                raise RuntimeError("controlled optional provider failure")
+            return MemoryCardsResult(
+                summary="Synthetic summary for A.", tags=["synthetic"],
+                cards_markdown="Synthetic card for A.", model="unit-no-model",
+                host="http://localhost:11434", warnings=[],
+            )
+
+        with patch("omd.memory_cards.generate_memory_cards", side_effect=provider) as generate:
+            result_a = self.run_capture(memory_cards=True)
+        generate.assert_called_once()
+        result_b = completed["result"]
+        self.assertEqual((result_a.return_code, result_b.return_code), (0, 0))
+        self.assertEqual(result_a.output_path.name, "Shared-2.md")
+        self.assertEqual(result_b.output_path.name, "Shared.md")
+        self.assertEqual(result_b.output_path.read_bytes(), completed["body"])
+        self.assertEqual(result_b.output_path.stat().st_mtime_ns, completed["mtime"])
+        self.assertEqual(result_b.output_path.with_suffix(".omd.json").read_bytes(), completed["sidecar"])
+        for result, source, own_marker, other_marker in (
+            (result_a, self.source, "SOURCE-A", "SOURCE-B"),
+            (result_b, source_b, "SOURCE-B", "SOURCE-A"),
+        ):
+            text = result.output_path.read_text(encoding="utf-8")
+            self.assertIn(own_marker, text)
+            self.assertNotIn(other_marker, text)
+            self.assertIn(str(source), text)
+            manifest = json.loads(result.output_path.with_suffix(".omd.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["source"], str(source))
+            self.assertEqual(manifest["output"], str(result.output_path))
+            self.assertEqual(manifest["capture_id"], _manifest.capture_id_for(source=str(source), output_path=result.output_path))
+            metadata = manifest["metadata"]["capture"]
+            self.assertEqual(metadata["capture_id"], manifest["capture_id"])
+            self.assertEqual(metadata["local_source_path"], str(source.resolve()))
+            for key, expected in (
+                ("source_id", _manifest.source_id_for(str(source))),
+                ("source_hash", _manifest.source_hash_for(str(source))),
+            ):
+                self.assertEqual(manifest[key], expected)
+                self.assertEqual(metadata[key], expected)
+            self.assertEqual(manifest["content_checksum"], hashlib.sha256(result.output_path.read_bytes()).hexdigest())
+            index = result.index_path.read_text(encoding="utf-8")
+            link = f"[[Sources/Documents/{result.output_path.stem}|Shared]]"
+            self.assertEqual(index.count(link), 1)
+            self.assertEqual(self.done.count(str(result.output_path)), 1)
+        self.assertEqual(len(self.done), 2)
+        text_a = result_a.output_path.read_text(encoding="utf-8")
+        metadata_a = json.loads(result_a.output_path.with_suffix(".omd.json").read_text(encoding="utf-8"))["metadata"]["capture"]
+        self.assertTrue(metadata_a["memory_attempted"])
+        self.assertEqual(metadata_a["memory_cards"], not provider_fails)
+        self.assertEqual(metadata_a["summary_generated"], not provider_fails)
+        if provider_fails:
+            self.assertEqual(metadata_a["memory_error"], "controlled optional provider failure")
+            self.assertNotIn("## Summary", text_a)
+            self.assertNotIn("Synthetic summary for A.", text_a)
+        else:
+            self.assertEqual(metadata_a["generated_tags"], ["synthetic"])
+            self.assertIn("## Summary", text_a)
+            self.assertIn("Synthetic summary for A.", text_a)
+            self.assertIn("Synthetic card for A.", text_a)
+        self.assertFalse(any(path.name.startswith(".omd-capture-") for path in self.destination.rglob("*")))
 
     def test_failed_route_cleans_only_stage_without_done_or_index(self):
         self.route_result = 7
