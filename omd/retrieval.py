@@ -139,6 +139,9 @@ class SearchHit:
     title: str
     score: float
     evidence: str
+    # Local navigation metadata. Never part of a model prompt.
+    source_anchor: dict[str, str | int] | None = None
+    source_anchors: tuple[dict[str, str | int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -151,6 +154,9 @@ class EvidenceBlock:
     text: str
     # Request-local, never a URL, manifest ID or stable identifier.
     source_group: str = ""
+    # Captured from raw source before Markdown cleaning, not from text.
+    source_anchor: dict[str, str | int] | None = None
+    source_anchors: tuple[dict[str, str | int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -212,6 +218,15 @@ class _AnswerCandidate:
     key: str
     preference_bonus: float
     semantic_bonus: float = 0.0
+    source_anchors: tuple[dict[str, str | int], ...] = ()
+
+
+@dataclass(frozen=True)
+class _RawSource:
+    body: str
+    lines: tuple[str, ...]
+    offsets: tuple[int, ...]
+    bounded: bool
 
 
 @dataclass(frozen=True)
@@ -234,6 +249,8 @@ class _AnswerNote:
     has_numbered_outline: bool
     origin: str | None = None
     descriptors: tuple[str, ...] = ()
+    raw_body: str = ""
+    raw_prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -924,6 +941,8 @@ def build_answer_context(
                 semantic_bonus=item.semantic_score,
                 pair_intent=sparse_pair_intent,
                 query_terms=terms,
+                raw_body=note.raw_body,
+                raw_prefix=note.raw_prefix,
             )
         )
     semantic_scores = {candidate.key: candidate.semantic_bonus for candidate in candidates}
@@ -1359,8 +1378,14 @@ def _catalog_candidate_id(relative_path: str) -> str:
 
 
 def _read_note(path: Path) -> str:
+    return _read_raw_note(path).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _read_raw_note(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        # Path.read_text uses universal-newline translation. Navigation must
+        # instead retain the original UTF-8 text, including BOM and CRLF.
+        return path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as exc:
         raise ValueError(f"could not read Markdown note: {path.name}") from exc
 
@@ -1541,6 +1566,75 @@ def _is_comparison_query(query: str) -> bool:
     )
 
 
+def _raw_source(body: str, *, prefix: str = "") -> _RawSource:
+    """Index raw lines once per note, shared by every candidate section."""
+    lines = tuple(body.splitlines(keepends=True))
+    offsets = [len(prefix)]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    text = prefix + body
+    return _RawSource(text, lines, tuple(offsets), len(text.encode("utf-16-le")) // 2 <= 4_000_000)
+
+
+def _raw_source_anchors(
+    source: _RawSource, first_line: int, end_line: int, terms: list[str],
+) -> tuple[dict[str, str | int], ...]:
+    """Capture original paragraph spans before any Markdown transformation."""
+    if not source.bounded:
+        return ()
+    body = source.body
+    offset = source.offsets[first_line]
+    start: int | None = None
+    spans: list[tuple[int, int]] = []
+    for line in source.lines[first_line:end_line]:
+        if not line.strip() or re.match(r"^\s*(?:#{1,6}\s|`{3,}|~{3,})", line):
+            if start is not None:
+                spans.append((start, offset))
+                start = None
+        elif start is None:
+            start = offset
+        offset += len(line)
+    if start is not None:
+        spans.append((start, offset))
+    captured: list[dict[str, str | int]] = []
+    for start, end in spans:
+        raw = body[start:end]
+        start += len(raw) - len(raw.lstrip())
+        end -= len(raw) - len(raw.rstrip())
+        quote = body[start:end]
+        if not quote or len(quote.encode("utf-16-le")) // 2 > 4096:
+            continue
+        before = _utf16_context(body[max(0, start - 65):start], from_end=True)
+        after = _utf16_context(body[end:end + 65], from_end=False)
+        captured.append({"version": 1, "quote": quote, "before": before, "after": after})
+    # Bound metadata growth independently of note/section size. Missing a
+    # retained quote always falls back to the note; it must not guess a range.
+    captured.sort(key=lambda anchor: -sum(term in str(anchor["quote"]).casefold() for term in terms))
+    return tuple(captured[:64])
+
+
+def _utf16_context(text: str, *, from_end: bool) -> str:
+    # At most 64 Python code points are needed for 64 UTF-16 code units.
+    value = text[-64:] if from_end else text[:64]
+    while len(value.encode("utf-16-le")) // 2 > 64:
+        value = value[1:] if from_end else value[:-1]
+    if from_end and value.startswith("\n") and text.endswith(value) and len(text) > len(value) and text[-len(value) - 1] == "\r":
+        value = value[1:]
+    if not from_end and value.endswith("\r") and len(text) > len(value) and text[len(value)] == "\n":
+        value = value[:-1]
+    return value
+
+
+def _surviving_source_anchors(
+    anchors: tuple[dict[str, str | int], ...], text: str,
+) -> tuple[dict[str, str | int], ...]:
+    # Only newline rendering differs here. Do not infer raw locations from
+    # cleaned formatting, excerpts, generated headings or truncated sentences.
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return tuple(anchor for anchor in anchors
+                 if str(anchor["quote"]).replace("\r\n", "\n").replace("\r", "\n") in normalized)[:16]
+
+
 def _answer_candidates_for_note(
     path: str,
     title: str,
@@ -1553,13 +1647,17 @@ def _answer_candidates_for_note(
     summary_intent: bool = False,
     pair_intent: bool = False,
     query_terms: list[str] | None = None,
+    raw_body: str = "",
+    raw_prefix: str = "",
 ) -> list[_AnswerCandidate]:
     lines = body.splitlines()
+    raw_source = _raw_source(raw_body or body, prefix=raw_prefix)
     headings = _markdown_heading_positions(lines)
     candidates: list[_AnswerCandidate] = []
     # Adding a heading to a plain note must not hide its original paragraph.
     # Stop at the first heading so the opening and an annotation stay separate.
     opening = lines[:headings[0][0]] if headings else lines
+    opening_anchors = _raw_source_anchors(raw_source, 0, len(opening), query_terms or [])
     if opening and not _mostly_navigation(opening) and (text := _clean_answer_markdown(opening)):
         candidates.append(
             _AnswerCandidate(
@@ -1573,6 +1671,7 @@ def _answer_candidates_for_note(
                 key=f"{path}:root",
                 preference_bonus=preference_bonus,
                 semantic_bonus=semantic_bonus if semantic_bonus >= _SEMANTIC_SECTION_THRESHOLD else 0.0,
+                source_anchors=opening_anchors,
             )
         )
     if not headings:
@@ -1596,6 +1695,7 @@ def _answer_candidates_for_note(
             context_line, _context_level, context_heading = headings[context_index]
             context_end = _heading_section_end(headings, context_index, len(lines))
         ranking_lines = lines[line_number:own_end]
+        source_anchors = _raw_source_anchors(raw_source, context_line, context_end, query_terms or [])
         if _mostly_navigation(ranking_lines):
             continue
         ranking_text = _clean_answer_markdown(ranking_lines)
@@ -1615,6 +1715,7 @@ def _answer_candidates_for_note(
                 key=f"{path}:section:{context_line}",
                 preference_bonus=preference_bonus,
                 semantic_bonus=semantic_bonus if semantic_bonus >= _SEMANTIC_SECTION_THRESHOLD else 0.0,
+                source_anchors=source_anchors,
             )
         )
 
@@ -1827,9 +1928,11 @@ def _recall_answer_notes(
     # Only coalesce identical ranking inputs here, before computing frequencies.
     seen_notes: set[tuple[str | None, str, str, tuple[str, ...]]] = set()
     for path in _markdown_paths(vault):
-        text = _read_note(path)
+        raw_text = _read_raw_note(path)
+        text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
         origin = _manifest_source_id(path)
         body = _frontmatter_body(text)
+        raw_body = _frontmatter_body(raw_text)
         frontmatter = _simple_frontmatter(text)
         title_values = frontmatter.get("title", ())
         title = title_values[0] if title_values else _title(body, path)
@@ -1882,6 +1985,8 @@ def _recall_answer_notes(
                 has_mistake_outline=has_mistake_outline,
                 has_numbered_outline=len(outline_headings) >= 2 and not has_mistake_outline,
                 descriptors=descriptors,
+                raw_body=raw_body,
+                raw_prefix=raw_text[:len(raw_text) - len(raw_body)],
             )
         )
 
@@ -2368,6 +2473,7 @@ def _select_answer_blocks(
                 continue
             origin = origins.get(candidate.path)
             group = groups.setdefault(origin, f"g{len(groups) + 1}") if origin else ""
+            source_anchors = _surviving_source_anchors(candidate.source_anchors, text)
             selected.append(
                 EvidenceBlock(
                     source_group=group,
@@ -2377,6 +2483,8 @@ def _select_answer_blocks(
                     kind=candidate.kind,
                     score=item.score,
                     text=text,
+                    source_anchor=source_anchors[0] if len(source_anchors) == 1 else None,
+                    source_anchors=source_anchors,
                 )
             )
             selected_keys.add(candidate.key)
@@ -2441,6 +2549,12 @@ def _answer_hits(blocks: list[EvidenceBlock]) -> tuple[SearchHit, ...]:
         grouped.setdefault(block.path, []).append(block)
     hits: list[SearchHit] = []
     for path, source_blocks in grouped.items():
+        source_anchors: list[dict[str, str | int]] = []
+        for block in source_blocks:
+            for anchor in block.source_anchors:
+                if anchor not in source_anchors:
+                    source_anchors.append(anchor)
+        source_anchors = source_anchors[:16]
         evidence = "\n\n".join(
             f"Section: {block.heading}\n{block.text}" for block in source_blocks
         )
@@ -2450,6 +2564,8 @@ def _answer_hits(blocks: list[EvidenceBlock]) -> tuple[SearchHit, ...]:
                 title=source_blocks[0].title,
                 score=max(block.score for block in source_blocks),
                 evidence=evidence,
+                source_anchor=source_anchors[0] if len(source_anchors) == 1 else None,
+                source_anchors=tuple(source_anchors),
             )
         )
     return tuple(hits)
