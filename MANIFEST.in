@@ -1,2 +1,4 @@
 recursive-include packaging/pillow-backport *.py *.json *.patch *.md
 include scripts/audit_pillow_backport.py
+include scripts/local_runtime_transaction.py
+include docs/local-runtime-transaction.md
