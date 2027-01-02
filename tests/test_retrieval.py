@@ -33,7 +33,9 @@ def test_search_hit_is_a_frozen_dataclass():
 def test_search_hit_exposes_contract_fields():
     from omd.retrieval import SearchHit
 
-    assert [field.name for field in fields(SearchHit)] == ["path", "title", "score", "evidence"]
+    assert [field.name for field in fields(SearchHit)] == [
+        "path", "title", "score", "evidence", "source_anchor", "source_anchors",
+    ]
 
 
 def test_search_hit_rejects_mutation():
