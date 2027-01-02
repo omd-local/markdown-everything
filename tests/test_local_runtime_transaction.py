@@ -237,9 +237,25 @@ class RuntimeTransactionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.plan()
                 self.assertFalse(self.txn.exists())
-        with mock.patch.object(runtime, "_inspection", side_effect=ValueError("unavailable")):
+        with (
+            mock.patch.object(runtime.sys, "platform", "darwin"),
+            mock.patch.object(runtime, "_inspection", side_effect=ValueError("unavailable")),
+        ):
             with self.assertRaises(ValueError):
                 self.plan()
+        self.assertEqual(self.target.read_bytes(), self.old)
+
+    def test_linux_attribute_inspection_failure_is_fail_closed(self):
+        with (
+            mock.patch.object(runtime.sys, "platform", "linux"),
+            mock.patch.object(runtime.os, "listxattr", side_effect=OSError("synthetic attribute inspection failure"), create=True) as inspect,
+            mock.patch.object(runtime.os, "getxattr", create=True) as read_value,
+        ):
+            with self.assertRaisesRegex(OSError, "synthetic attribute inspection failure"):
+                self.plan()
+            inspect.assert_called_once()
+            read_value.assert_not_called()
+        self.assertFalse(self.txn.exists())
         self.assertEqual(self.target.read_bytes(), self.old)
 
     def test_nonzero_flags_and_unsupported_platform_are_rejected_without_mutation(self):
