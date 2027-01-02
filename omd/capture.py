@@ -1,12 +1,15 @@
 """Vault capture helpers for local AI memory workflows."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
 from urllib.parse import urlparse
 
 from omd import __version__
@@ -96,6 +99,26 @@ USER_FRONTMATTER_KEYS = (
 )
 
 
+@contextmanager
+def _capture_route_path(output_path: Path, *, staged: bool) -> Iterator[Path]:
+    """Keep ordinary conversion writes hidden in their destination directory.
+
+    A Markdown suffix and the same parent preserve converter behavior and
+    relative attachment paths. Optional polish retains its legacy route.
+    """
+    if not staged:
+        yield output_path
+        return
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".omd-capture-", suffix=".md", dir=output_path.parent)
+    stage = Path(name)
+    try:
+        os.close(fd)
+        yield stage
+    finally:
+        _cleanup_failed_capture(stage)
+
+
 def capture_one(
     target: str,
     vault: str | Path,
@@ -123,134 +146,160 @@ def capture_one(
     preflight = inspect_target(source)
     ensure_vault_layout(vault_root)
     source_type = source_type_for(source, preflight)
-    output_path = reserve_capture_path(vault_root, source, source_type)
-    with _events.suppress_done():
-        rc = cli.route_one(
-            source,
-            output_path,
-            lang,
-            list(reel_extra or []),
-            agent_safe=agent_safe,
-            output_format="md",
+    provisional_path = reserve_capture_path(vault_root, source, source_type)
+    with _capture_route_path(provisional_path, staged=not polish_md) as route_path:
+        output_path = route_path
+        with _events.suppress_done():
+            rc = cli.route_one(
+                source,
+                output_path,
+                lang,
+                list(reel_extra or []),
+                agent_safe=agent_safe,
+                output_format="md",
+            )
+        if rc != 0:
+            _cleanup_failed_capture(output_path)
+            return CaptureResult(
+                source=source,
+                output_path=provisional_path,
+                index_path=index_path(vault_root),
+                source_type=source_type,
+                title=_initial_title(source),
+                tags=list(tags or []),
+                return_code=rc,
+            )
+
+        captured_at = _now_iso()
+        body = output_path.read_text(encoding="utf-8", errors="replace")
+        body_without_frontmatter = normalize_captured_markdown(_strip_frontmatter(body))
+        title = clean_capture_title(title_from_markdown(body_without_frontmatter) or _initial_title(source))
+        if polish_md:
+            # Preserve the optional-polish route and raw-backup error behavior.
+            output_path = rename_capture_to_title(output_path, vault_root, title=title, source_type=source_type)
+        else:
+            output_path = _capture_title_path(provisional_path, vault_root, title=title, source_type=source_type)
+        polish_md_model = (polish_md_model or "").strip() or recommended_local_text_model()
+        if polish_md:
+            from omd import _polish_md, _progress
+
+            _progress.info(f"Polishing captured Markdown via Ollama: {polish_md_model}")
+            try:
+                polished_body = _polish_md.polish_markdown(
+                    body_without_frontmatter,
+                    model=polish_md_model,
+                    host=polish_md_host,
+                    allow_remote=allow_remote_ollama,
+                )
+                if not polished_body.strip():
+                    raise ValueError("polish produced empty Markdown")
+                raw_path = output_path.with_name(output_path.stem + ".raw" + output_path.suffix)
+                write_atomic(raw_path, body_without_frontmatter)
+                body_without_frontmatter = polished_body
+            except Exception as exc:  # noqa: BLE001 - optional polish must not discard a valid capture.
+                _progress.warn(f"Markdown polish failed; keeping structurally cleaned capture: {exc}")
+        from omd._transcript import transcript_warnings_from_markdown
+
+        transcript_warnings = transcript_warnings_from_markdown(body_without_frontmatter)
+        memory_result: MemoryCardsResult | None = None
+        generated_tags: list[str] = []
+        memory_error = ""
+        if memory_cards and transcript_warnings:
+            from omd import _progress
+
+            memory_error = "Memory cards skipped because transcript quality checks require review."
+            _progress.warn(memory_error)
+        elif memory_cards:
+            from omd import _progress
+            from omd.memory_cards import generate_memory_cards
+
+            _progress.info(f"Generating memory cards via Ollama: {memory_model}")
+            _progress.info(
+                "OMD will not download models automatically; install explicitly with "
+                f"`ollama pull {memory_model}` if needed."
+            )
+            _progress.info(
+                f"Recommended explicit pulls: {recommended_local_text_model()} for Chinese/mixed text memory cards; "
+                "gemma3:4b for image/OCR enhancement; bge-m3 for future multilingual search."
+            )
+            try:
+                memory_result = generate_memory_cards(
+                    body_without_frontmatter,
+                    model=memory_model,
+                    host=memory_host,
+                    timeout=memory_timeout,
+                    title=title,
+                    source_type=source_type,
+                    **({"allow_remote": True} if allow_remote_ollama else {}),
+                )
+            except Exception as exc:  # noqa: BLE001 - keep raw capture usable when optional LLM fails.
+                memory_error = str(exc)
+                _progress.warn(
+                    "memory cards failed; writing raw capture without generated sections: "
+                    f"{memory_error}. If the model is missing, run `ollama pull {memory_model}` explicitly."
+                )
+            else:
+                for warning in memory_result.warnings:
+                    _progress.warn(warning)
+                generated_tags = memory_result.tags
+
+        metadata = capture_metadata(
+            source=source,
+            source_type=source_type,
+            title=title,
+            tags=[*list(tags or []), *generated_tags],
+            captured_at=captured_at,
+            preflight=preflight,
+            reel_extra=list(reel_extra or []),
+            output_path=output_path,
+            memory_cards=memory_result is not None,
+            memory_attempted=memory_cards,
+            memory_model=memory_model,
+            memory_host=memory_host,
+            generated_tags=generated_tags,
+            memory_warnings=memory_result.warnings if memory_result else [],
+            memory_error=memory_error,
+            markdown_polish_requested=polish_md,
+            markdown_polish_model=polish_md_model,
+            markdown_polish_host=polish_md_host,
         )
-    if rc != 0:
-        _cleanup_failed_capture(output_path)
-        return CaptureResult(
+        complete_markdown = format_frontmatter(metadata) + format_capture_body(
+            metadata, body_without_frontmatter, memory_result=memory_result,
+        )
+        try:
+            write_atomic(output_path, complete_markdown)
+        except OSError:
+            if polish_md or output_path == provisional_path:
+                raise
+            # The old title rename could fail and retain the visible reserved path.
+            # Keep that fallback, but publish only its complete final contents.
+            from omd._manifest import capture_id_for
+
+            output_path = provisional_path
+            metadata["capture_id"] = capture_id_for(source=source, output_path=output_path)
+            write_atomic(output_path, complete_markdown)
+        if not polish_md:
+            old_sidecar = route_path.with_suffix(".omd.json")
+            try:
+                if old_sidecar.exists():
+                    old_sidecar.replace(output_path.with_suffix(".omd.json"))
+            except OSError:
+                pass
+        _refresh_manifest(output_path, source=source, preflight=preflight, metadata=metadata)
+        idx = update_index(vault_root, output_path=output_path, metadata=metadata)
+        result = CaptureResult(
             source=source,
             output_path=output_path,
-            index_path=index_path(vault_root),
+            index_path=idx,
             source_type=source_type,
-            title=_initial_title(source),
+            title=title,
             tags=list(tags or []),
-            return_code=rc,
+            return_code=0,
         )
-
-    captured_at = _now_iso()
-    body = output_path.read_text(encoding="utf-8", errors="replace")
-    body_without_frontmatter = normalize_captured_markdown(_strip_frontmatter(body))
-    title = clean_capture_title(title_from_markdown(body_without_frontmatter) or _initial_title(source))
-    output_path = rename_capture_to_title(output_path, vault_root, title=title, source_type=source_type)
-    polish_md_model = (polish_md_model or "").strip() or recommended_local_text_model()
-    if polish_md:
-        from omd import _polish_md, _progress
-
-        _progress.info(f"Polishing captured Markdown via Ollama: {polish_md_model}")
-        try:
-            polished_body = _polish_md.polish_markdown(
-                body_without_frontmatter,
-                model=polish_md_model,
-                host=polish_md_host,
-                allow_remote=allow_remote_ollama,
-            )
-            if not polished_body.strip():
-                raise ValueError("polish produced empty Markdown")
-            raw_path = output_path.with_name(output_path.stem + ".raw" + output_path.suffix)
-            write_atomic(raw_path, body_without_frontmatter)
-            body_without_frontmatter = polished_body
-        except Exception as exc:  # noqa: BLE001 - optional polish must not discard a valid capture.
-            _progress.warn(f"Markdown polish failed; keeping structurally cleaned capture: {exc}")
-    from omd._transcript import transcript_warnings_from_markdown
-
-    transcript_warnings = transcript_warnings_from_markdown(body_without_frontmatter)
-    memory_result: MemoryCardsResult | None = None
-    generated_tags: list[str] = []
-    memory_error = ""
-    if memory_cards and transcript_warnings:
-        from omd import _progress
-
-        memory_error = "Memory cards skipped because transcript quality checks require review."
-        _progress.warn(memory_error)
-    elif memory_cards:
-        from omd import _progress
-        from omd.memory_cards import generate_memory_cards
-
-        _progress.info(f"Generating memory cards via Ollama: {memory_model}")
-        _progress.info(
-            "OMD will not download models automatically; install explicitly with "
-            f"`ollama pull {memory_model}` if needed."
-        )
-        _progress.info(
-            f"Recommended explicit pulls: {recommended_local_text_model()} for Chinese/mixed text memory cards; "
-            "gemma3:4b for image/OCR enhancement; bge-m3 for future multilingual search."
-        )
-        try:
-            memory_result = generate_memory_cards(
-                body_without_frontmatter,
-                model=memory_model,
-                host=memory_host,
-                timeout=memory_timeout,
-                title=title,
-                source_type=source_type,
-                **({"allow_remote": True} if allow_remote_ollama else {}),
-            )
-        except Exception as exc:  # noqa: BLE001 - keep raw capture usable when optional LLM fails.
-            memory_error = str(exc)
-            _progress.warn(
-                "memory cards failed; writing raw capture without generated sections: "
-                f"{memory_error}. If the model is missing, run `ollama pull {memory_model}` explicitly."
-            )
-        else:
-            for warning in memory_result.warnings:
-                _progress.warn(warning)
-            generated_tags = memory_result.tags
-
-    metadata = capture_metadata(
-        source=source,
-        source_type=source_type,
-        title=title,
-        tags=[*list(tags or []), *generated_tags],
-        captured_at=captured_at,
-        preflight=preflight,
-        reel_extra=list(reel_extra or []),
-        output_path=output_path,
-        memory_cards=memory_result is not None,
-        memory_attempted=memory_cards,
-        memory_model=memory_model,
-        memory_host=memory_host,
-        generated_tags=generated_tags,
-        memory_warnings=memory_result.warnings if memory_result else [],
-        memory_error=memory_error,
-        markdown_polish_requested=polish_md,
-        markdown_polish_model=polish_md_model,
-        markdown_polish_host=polish_md_host,
-    )
-    write_atomic(
-        output_path,
-        format_frontmatter(metadata) + format_capture_body(metadata, body_without_frontmatter, memory_result=memory_result),
-    )
-    _refresh_manifest(output_path, source=source, preflight=preflight, metadata=metadata)
-    idx = update_index(vault_root, output_path=output_path, metadata=metadata)
-    result = CaptureResult(
-        source=source,
-        output_path=output_path,
-        index_path=idx,
-        source_type=source_type,
-        title=title,
-        tags=list(tags or []),
-        return_code=0,
-    )
-    _events.done(str(result.output_path))
-    return result
+        if not polish_md:
+            _cleanup_failed_capture(route_path)
+        _events.done(str(result.output_path))
+        return result
 
 
 def capture_batch(
@@ -479,13 +528,18 @@ def reserve_capture_path(vault: str | Path, source: str, source_type: str, *, no
     return _dedupe_path(base)
 
 
-def rename_capture_to_title(output_path: Path, vault: str | Path, *, title: str, source_type: str) -> Path:
-    """Move a successful capture from its temporary route path to a user-facing title path."""
+def _capture_title_path(output_path: Path, vault: str | Path, *, title: str, source_type: str) -> Path:
+    """Choose the existing title/deduplication rule without publishing a note."""
     vault_root = Path(vault).expanduser()
     folder = SOURCE_FOLDERS.get(source_type, source_type.replace("_", " ").title())
     out_dir = vault_root / "Sources" / folder
     base = out_dir / f"{safe_filename_stem(title)}.md"
-    final_path = _dedupe_path(base) if base != output_path else output_path
+    return _dedupe_path(base) if base != output_path else output_path
+
+
+def rename_capture_to_title(output_path: Path, vault: str | Path, *, title: str, source_type: str) -> Path:
+    """Move a successful capture from its temporary route path to a user-facing title path."""
+    final_path = _capture_title_path(output_path, vault, title=title, source_type=source_type)
     if final_path == output_path:
         return output_path
     final_path.parent.mkdir(parents=True, exist_ok=True)
